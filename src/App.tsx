@@ -1,0 +1,1227 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { WifiOff } from 'lucide-react';
+import {
+  DEFAULT_PROFILE,
+  DEFAULT_SETTINGS,
+  deleteDraft,
+  getAppSettings,
+  getMasterProfile,
+  listDrafts,
+  saveAppSettings,
+  saveDraft,
+  saveMasterProfile,
+} from './lib/db';
+import { getCopy } from './lib/i18n';
+import { exportAsWordDoc, triggerAtsPrintPdf } from './lib/exportEngine';
+import { getLanguageOption, isRtlLanguage } from './lib/languages';
+import {
+  getStandardById,
+  getStandardGuidanceForDocument,
+} from './lib/standards';
+import { APP_VERSION, runLiveCloudSync } from './services/liveSync';
+import {
+  analyzeAtsMatch,
+  isOnline as checkBrowserOnline,
+  silentAutoEnhance,
+  silentChatRewrite,
+  silentCheckGrammar,
+  silentGenerateDocument,
+  silentInlineTransform,
+} from './services/silentEngine';
+import { getTemplateById, TEMPLATES } from './lib/templates';
+import { useVoiceInput } from './hooks/useVoiceInput';
+import { TopTitleActionBar } from './components/TopTitleActionBar';
+import { SidebarRail, type WorkspaceSection } from './components/SidebarRail';
+import { A4PreviewPanel } from './components/A4PreviewPanel';
+import { QuickFormPanel } from './components/QuickFormPanel';
+import { AiChatVoicePanel } from './components/AiChatVoicePanel';
+import { AtsEnhancePanel } from './components/AtsEnhancePanel';
+import { BottomStatusBar } from './components/BottomStatusBar';
+import { ProfileVaultView } from './components/ProfileVaultView';
+import { DraftsVaultView } from './components/DraftsVaultView';
+import { SettingsModal } from './components/SettingsModal';
+import { CommandPalette } from './components/CommandPalette';
+import { AboutModal } from './components/AboutModal';
+import { QuickSignatureModal } from './components/QuickSignatureModal';
+import { ErrorBoundary } from './components/ErrorBoundary';
+import type {
+  AppSettings,
+  AtsAnalysisResult,
+  ChatMessage,
+  DraftVersion,
+  EnhancePreview,
+  GeneratedDocumentContent,
+  GrammarIssue,
+  InlineSelectionAction,
+  InvoiceLineItem,
+  LiveSyncStatus,
+  MasterProfile,
+  PaperSize,
+  PaperTemplateStyle,
+  SavedDraft,
+  TargetStandardId,
+} from './types/document';
+
+type InspectorTab = 'details' | 'assistant' | 'review';
+
+interface HistorySnapshot {
+  formValues: Record<string, string>;
+  docContent: GeneratedDocumentContent;
+  lineItems: InvoiceLineItem[];
+}
+
+function cloneSnapshot(snap: HistorySnapshot): HistorySnapshot {
+  return {
+    formValues: { ...snap.formValues },
+    docContent: {
+      ...snap.docContent,
+      metadataPairs: snap.docContent.metadataPairs
+        ? snap.docContent.metadataPairs.map((p) => ({ ...p }))
+        : undefined,
+      lineItems: snap.docContent.lineItems
+        ? snap.docContent.lineItems.map((i) => ({ ...i }))
+        : undefined,
+      suggestedSubjects: [...(snap.docContent.suggestedSubjects ?? [])],
+    },
+    lineItems: snap.lineItems.map((i) => ({ ...i })),
+  };
+}
+
+function buildInitialDocument(
+  templateId: string,
+  profile: MasterProfile,
+  currency: string
+) {
+  const tpl = getTemplateById(templateId);
+  const values = tpl.getInitialValues(profile, currency);
+  const lineItems = tpl.getDefaultLineItems ? tpl.getDefaultLineItems() : [];
+  const content = tpl.generateOffline(values, profile, lineItems, currency);
+  return { tpl, values, lineItems, content };
+}
+
+export default function App() {
+  const [profile, setProfile] = useState<MasterProfile>(DEFAULT_PROFILE);
+  const [settings, setSettings] = useState<AppSettings>(DEFAULT_SETTINGS);
+  const [drafts, setDrafts] = useState<SavedDraft[]>([]);
+  const [onlineStatus, setOnlineStatus] = useState<boolean>(() => checkBrowserOnline());
+  const [liveSync, setLiveSync] = useState<LiveSyncStatus>({
+    state: 'idle',
+    lastSyncedAt: null,
+    currentVersion: APP_VERSION,
+    latestVersion: APP_VERSION,
+    updateAvailable: false,
+    standardTips: {},
+  });
+
+  // 5-Zone Desktop Shell State
+  const [sidebarOpen, setSidebarOpen] = useState(true);
+  const [activeSection, setActiveSection] = useState<WorkspaceSection>('studio');
+  const [activeInspectorTab, setActiveInspectorTab] = useState<InspectorTab>('details');
+  const [zoom, setZoom] = useState<number>(0.84);
+  const stageMetricsRef = useRef<{ stageWidth: number; paperWidth: number }>({
+    stageWidth: 820,
+    paperWidth: 794,
+  });
+
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [aboutOpen, setAboutOpen] = useState(false);
+  const [commandOpen, setCommandOpen] = useState(false);
+  const [emailModalOpen, setEmailModalOpen] = useState(false);
+  const [signatureModalOpen, setSignatureModalOpen] = useState(false);
+
+  // Active Document Workspace State
+  const initialDoc = useMemo(
+    () => buildInitialDocument(TEMPLATES[0].id, DEFAULT_PROFILE, DEFAULT_SETTINGS.defaultCurrency),
+    []
+  );
+  const [activeDraftId, setActiveDraftId] = useState<string>(() => `draft-${Date.now()}`);
+  const [activeTemplateId, setActiveTemplateId] = useState<string>(initialDoc.tpl.id);
+  const [formValues, setFormValues] = useState<Record<string, string>>(initialDoc.values);
+  const [lineItems, setLineItems] = useState<InvoiceLineItem[]>(initialDoc.lineItems);
+  const [docContent, setDocContent] = useState<GeneratedDocumentContent>(initialDoc.content);
+  const [targetStandard, setTargetStandard] = useState<TargetStandardId>(
+    DEFAULT_SETTINGS.defaultStandard
+  );
+  const [paperSize, setPaperSize] = useState<PaperSize>(DEFAULT_SETTINGS.paperSize);
+  const [paperStyle, setPaperStyle] = useState<PaperTemplateStyle>(initialDoc.tpl.defaultStyle);
+  const [showLetterhead, setShowLetterhead] = useState<boolean>(initialDoc.tpl.supportsLetterhead);
+  const [showSignature, setShowSignature] = useState<boolean>(initialDoc.tpl.supportsSignature);
+  const [xrayEnabled, setXrayEnabled] = useState<boolean>(false);
+  const [saveStatusText, setSaveStatusText] = useState<string>('Saved locally');
+  const [activeStatusLabel, setActiveStatusLabel] = useState<string | null>(null);
+
+  // Undo / Redo History Stack
+  const undoStackRef = useRef<HistorySnapshot[]>([]);
+  const redoStackRef = useRef<HistorySnapshot[]>([]);
+  const lastTypingSnapshotAtRef = useRef<number>(0);
+  const [canUndo, setCanUndo] = useState(false);
+  const [canRedo, setCanRedo] = useState(false);
+
+  // Studio Tool States
+  const [isGenerating, setIsGenerating] = useState(false);
+  const [chatMessages, setChatMessages] = useState<ChatMessage[]>([]);
+  const [isChatBusy, setIsChatBusy] = useState(false);
+
+  const [grammarIssues, setGrammarIssues] = useState<GrammarIssue[] | null>(null);
+  const [isCheckingGrammar, setIsCheckingGrammar] = useState(false);
+  const [enhancePreview, setEnhancePreview] = useState<EnhancePreview | null>(null);
+  const [isEnhancing, setIsEnhancing] = useState(false);
+  const [atsResult, setAtsResult] = useState<AtsAnalysisResult | null>(null);
+
+  const hasHydratedRef = useRef(false);
+  const autoSaveTimerRef = useRef<number | null>(null);
+
+  const activeTemplate = useMemo(() => getTemplateById(activeTemplateId), [activeTemplateId]);
+  const t = getCopy(settings.languageCode);
+  const activeLanguage = useMemo(
+    () => getLanguageOption(settings.languageCode, settings.customLanguageName),
+    [settings.languageCode, settings.customLanguageName]
+  );
+  const isRtl = useMemo(
+    () => isRtlLanguage(settings.languageCode, settings.customLanguageName),
+    [settings.languageCode, settings.customLanguageName]
+  );
+  const voice = useVoiceInput(settings.voiceLocale);
+
+  // Live Word & Character Count
+  const { wordCount, charCount } = useMemo(() => {
+    const trimmed = docContent.body.trim();
+    return {
+      wordCount: trimmed ? trimmed.split(/\s+/).filter(Boolean).length : 0,
+      charCount: trimmed.length,
+    };
+  }, [docContent.body]);
+
+  // Context-aware standard guidance (never shows ATS/headshot text on non-CV documents)
+  const contextGuidance = useMemo(
+    () =>
+      getStandardGuidanceForDocument(
+        targetStandard,
+        activeTemplate.category,
+        activeTemplate.layoutKind
+      ),
+    [targetStandard, activeTemplate.category, activeTemplate.layoutKind]
+  );
+
+  const handleReportStageMetrics = useCallback((stageWidth: number, paperWidth: number) => {
+    stageMetricsRef.current = { stageWidth, paperWidth };
+  }, []);
+
+  const handleFitZoom = useCallback(() => {
+    const { stageWidth, paperWidth } = stageMetricsRef.current;
+    if (stageWidth > 0 && paperWidth > 0) {
+      const ideal = (stageWidth - 56) / paperWidth;
+      const clamped = Math.max(0.6, Math.min(1.4, Math.round(ideal * 50) / 50));
+      setZoom(clamped);
+    } else {
+      setZoom(0.84);
+    }
+  }, []);
+
+  // History Stack Helpers
+  const syncHistoryFlags = useCallback(() => {
+    setCanUndo(undoStackRef.current.length > 0);
+    setCanRedo(redoStackRef.current.length > 0);
+  }, []);
+
+  const clearHistory = useCallback(() => {
+    undoStackRef.current = [];
+    redoStackRef.current = [];
+    lastTypingSnapshotAtRef.current = 0;
+    syncHistoryFlags();
+  }, [syncHistoryFlags]);
+
+  const pushUndoSnapshot = useCallback(
+    (groupedTyping = false) => {
+      const now = Date.now();
+      if (groupedTyping && now - lastTypingSnapshotAtRef.current < 850) {
+        return;
+      }
+      if (groupedTyping) {
+        lastTypingSnapshotAtRef.current = now;
+      } else {
+        lastTypingSnapshotAtRef.current = 0;
+      }
+      undoStackRef.current.push(cloneSnapshot({ formValues, docContent, lineItems }));
+      if (undoStackRef.current.length > 40) {
+        undoStackRef.current.shift();
+      }
+      redoStackRef.current = [];
+      syncHistoryFlags();
+    },
+    [docContent, formValues, lineItems, syncHistoryFlags]
+  );
+
+  const handleUndo = useCallback(() => {
+    const previous = undoStackRef.current.pop();
+    if (!previous) return;
+    redoStackRef.current.push(cloneSnapshot({ formValues, docContent, lineItems }));
+    setFormValues(previous.formValues);
+    setDocContent(previous.docContent);
+    setLineItems(previous.lineItems);
+    lastTypingSnapshotAtRef.current = 0;
+    syncHistoryFlags();
+  }, [docContent, formValues, lineItems, syncHistoryFlags]);
+
+  const handleRedo = useCallback(() => {
+    const next = redoStackRef.current.pop();
+    if (!next) return;
+    undoStackRef.current.push(cloneSnapshot({ formValues, docContent, lineItems }));
+    setFormValues(next.formValues);
+    setDocContent(next.docContent);
+    setLineItems(next.lineItems);
+    lastTypingSnapshotAtRef.current = 0;
+    syncHistoryFlags();
+  }, [docContent, formValues, lineItems, syncHistoryFlags]);
+
+  // Sync Tailwind v4 class-based dark theme on <html>
+  useEffect(() => {
+    const root = document.documentElement;
+    if (settings.theme === 'dark') {
+      root.classList.add('dark');
+    } else {
+      root.classList.remove('dark');
+    }
+  }, [settings.theme]);
+
+  // Live Cloud Sync & Auto-Update Check
+  const triggerLiveSync = useCallback(async (manifestUrl: string) => {
+    setLiveSync((prev) => ({ ...prev, state: 'syncing' }));
+    try {
+      const result = await runLiveCloudSync(manifestUrl);
+      setLiveSync(result);
+    } catch {
+      setLiveSync((prev) => ({ ...prev, state: checkBrowserOnline() ? 'synced' : 'offline' }));
+    }
+  }, []);
+
+  // Real online/offline connectivity listener
+  useEffect(() => {
+    const handleOnline = () => {
+      setOnlineStatus(true);
+      if (settings.autoLiveSync) {
+        triggerLiveSync(settings.manifestUrl).catch(() => {});
+      }
+    };
+    const handleOffline = () => {
+      setOnlineStatus(false);
+      setLiveSync((prev) => ({ ...prev, state: 'offline' }));
+    };
+    window.addEventListener('online', handleOnline);
+    window.addEventListener('offline', handleOffline);
+    return () => {
+      window.removeEventListener('online', handleOnline);
+      window.removeEventListener('offline', handleOffline);
+    };
+  }, [settings.autoLiveSync, settings.manifestUrl, triggerLiveSync]);
+
+  // Global Shortcuts: Ctrl+K (Command Palette), Ctrl+Z (Undo), Ctrl+Y / Ctrl+Shift+Z (Redo)
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (!(e.ctrlKey || e.metaKey)) return;
+      const key = e.key.toLowerCase();
+
+      if (key === 'k') {
+        e.preventDefault();
+        setCommandOpen((prev) => !prev);
+        return;
+      }
+
+      const activeTag = (document.activeElement?.tagName || '').toLowerCase();
+      const isTextInputFocused =
+        activeTag === 'input' ||
+        activeTag === 'textarea' ||
+        (document.activeElement as HTMLElement | null)?.isContentEditable;
+
+      if (isTextInputFocused) return;
+
+      if (key === 'z' && !e.shiftKey) {
+        if (undoStackRef.current.length > 0) {
+          e.preventDefault();
+          handleUndo();
+        }
+      } else if (key === 'y' || (key === 'z' && e.shiftKey)) {
+        if (redoStackRef.current.length > 0) {
+          e.preventDefault();
+          handleRedo();
+        }
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [handleUndo, handleRedo]);
+
+  // Hydrate Vault from IndexedDB
+  const hydrateVault = useCallback(async () => {
+    try {
+      const [loadedProfile, loadedSettings, loadedDrafts] = await Promise.all([
+        getMasterProfile(),
+        getAppSettings(),
+        listDrafts(),
+      ]);
+      setProfile(loadedProfile);
+      setSettings(loadedSettings);
+      setDrafts(loadedDrafts);
+      setTargetStandard(loadedSettings.defaultStandard);
+      setPaperSize(loadedSettings.paperSize);
+
+      const fresh = buildInitialDocument(
+        TEMPLATES[0].id,
+        loadedProfile,
+        loadedSettings.defaultCurrency
+      );
+      const std = getStandardById(loadedSettings.defaultStandard);
+      setActiveTemplateId(fresh.tpl.id);
+      setFormValues(fresh.values);
+      setLineItems(fresh.lineItems);
+      setDocContent(fresh.content);
+      setPaperStyle(
+        fresh.tpl.layoutKind === 'cv' ? std.recommendedCvStyle : fresh.tpl.defaultStyle
+      );
+      setShowLetterhead(fresh.tpl.supportsLetterhead);
+      setShowSignature(fresh.tpl.supportsSignature);
+      clearHistory();
+      hasHydratedRef.current = true;
+
+      if (loadedSettings.autoLiveSync && checkBrowserOnline()) {
+        triggerLiveSync(loadedSettings.manifestUrl).catch(() => {});
+      }
+    } catch {
+      hasHydratedRef.current = true;
+    }
+  }, [clearHistory, triggerLiveSync]);
+
+  useEffect(() => {
+    hydrateVault().catch(() => {});
+  }, [hydrateVault]);
+
+  // Persist Draft Helper
+  const persistCurrentDraft = useCallback(
+    async (snapshotNote?: string) => {
+      const now = Date.now();
+      const existing = drafts.find((d) => d.id === activeDraftId);
+      const nextVersions: DraftVersion[] = existing ? [...existing.versions] : [];
+
+      if (snapshotNote) {
+        nextVersions.push({
+          id: `ver-${now}`,
+          timestamp: now,
+          note: snapshotNote,
+          values: { ...formValues },
+          content: { ...docContent },
+          lineItems: lineItems.length ? [...lineItems] : undefined,
+        });
+      }
+
+      const nextDraft: SavedDraft = {
+        id: activeDraftId,
+        title: docContent.documentTitle || activeTemplate.nameEn,
+        templateId: activeTemplateId,
+        category: activeTemplate.category,
+        style: paperStyle,
+        targetStandard,
+        paperSize,
+        showLetterhead,
+        showSignature,
+        values: { ...formValues },
+        lineItems: lineItems.length ? [...lineItems] : undefined,
+        content: { ...docContent },
+        versions: nextVersions.slice(-20),
+        createdAt: existing?.createdAt ?? now,
+        updatedAt: now,
+      };
+
+      await saveDraft(nextDraft);
+      setDrafts(await listDrafts());
+      setSaveStatusText(
+        snapshotNote
+          ? `Saved · ${new Date(now).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`
+          : `Auto-saved · ${new Date(now).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`
+      );
+    },
+    [
+      activeDraftId,
+      activeTemplate.category,
+      activeTemplate.nameEn,
+      activeTemplateId,
+      docContent,
+      drafts,
+      formValues,
+      lineItems,
+      paperSize,
+      paperStyle,
+      showLetterhead,
+      showSignature,
+      targetStandard,
+    ]
+  );
+
+  // Debounced auto-save
+  useEffect(() => {
+    if (!hasHydratedRef.current || !settings.autoSave) return;
+    if (autoSaveTimerRef.current) window.clearTimeout(autoSaveTimerRef.current);
+    autoSaveTimerRef.current = window.setTimeout(() => {
+      persistCurrentDraft().catch(() => {});
+    }, 1100);
+    return () => {
+      if (autoSaveTimerRef.current) window.clearTimeout(autoSaveTimerRef.current);
+    };
+  }, [
+    docContent,
+    formValues,
+    lineItems,
+    paperSize,
+    paperStyle,
+    targetStandard,
+    showLetterhead,
+    showSignature,
+    settings.autoSave,
+    persistCurrentDraft,
+  ]);
+
+  const handleUpdateSettings = async (next: AppSettings) => {
+    setSettings(next);
+    setPaperSize(next.paperSize);
+    await saveAppSettings(next).catch(() => {});
+  };
+
+  // Switch Global Target Standard
+  const handleSelectTargetStandard = (nextStdId: TargetStandardId) => {
+    setTargetStandard(nextStdId);
+    const std = getStandardById(nextStdId);
+    if (activeTemplate.layoutKind === 'cv') {
+      setPaperStyle(std.recommendedCvStyle);
+      setShowLetterhead(false);
+    } else {
+      setPaperStyle(std.recommendedLetterStyle);
+      if (activeTemplate.supportsLetterhead) {
+        setShowLetterhead(std.enforceLetterheadOnOfficial);
+      }
+      if (activeTemplate.supportsSignature) {
+        setShowSignature(std.enforceSignatureOnOfficial);
+      }
+    }
+  };
+
+  // Select Template
+  const handleSelectTemplate = (templateId: string) => {
+    const built = buildInitialDocument(templateId, profile, settings.defaultCurrency);
+    const std = getStandardById(targetStandard);
+    setActiveDraftId(`draft-${Date.now()}`);
+    setActiveTemplateId(built.tpl.id);
+    setFormValues(built.values);
+    setLineItems(built.lineItems);
+    setDocContent(built.content);
+    setPaperStyle(
+      built.tpl.id === 'europass-cv'
+        ? 'europass'
+        : built.tpl.layoutKind === 'cv'
+        ? std.recommendedCvStyle
+        : built.tpl.defaultStyle
+    );
+    setShowLetterhead(
+      built.tpl.supportsLetterhead
+        ? std.enforceLetterheadOnOfficial || built.tpl.supportsLetterhead
+        : false
+    );
+    setShowSignature(built.tpl.supportsSignature);
+    setGrammarIssues(null);
+    setEnhancePreview(null);
+    setAtsResult(null);
+    setChatMessages([]);
+    setActiveSection('studio');
+    setActiveInspectorTab('details');
+    clearHistory();
+  };
+
+  const handleFieldChange = (key: string, value: string) => {
+    pushUndoSnapshot(true);
+    const nextValues = { ...formValues, [key]: value };
+    setFormValues(nextValues);
+    setDocContent(
+      activeTemplate.generateOffline(nextValues, profile, lineItems, settings.defaultCurrency)
+    );
+  };
+
+  const handleLineItemsChange = (nextItems: InvoiceLineItem[]) => {
+    pushUndoSnapshot(false);
+    setLineItems(nextItems);
+    setDocContent(
+      activeTemplate.generateOffline(formValues, profile, nextItems, settings.defaultCurrency)
+    );
+  };
+
+  const handleDirectContentPatch = (patch: Partial<GeneratedDocumentContent>) => {
+    pushUndoSnapshot(true);
+    setDocContent((prev) => ({ ...prev, ...patch }));
+  };
+
+  const handleAutoFillFromProfile = () => {
+    pushUndoSnapshot(false);
+    const filled = activeTemplate.getInitialValues(profile, settings.defaultCurrency);
+    setFormValues(filled);
+    setDocContent(
+      activeTemplate.generateOffline(filled, profile, lineItems, settings.defaultCurrency)
+    );
+    setSaveStatusText('Auto-filled from Vault');
+  };
+
+  // Layer 1: Silent Regenerate / Build Document
+  const handleGenerateReadyDocument = async () => {
+    pushUndoSnapshot(false);
+    const baseGenerated = activeTemplate.generateOffline(
+      formValues,
+      profile,
+      lineItems,
+      settings.defaultCurrency
+    );
+    setDocContent(baseGenerated);
+    setIsGenerating(true);
+    setActiveStatusLabel(t.status.crafting);
+
+    try {
+      const formSummary = activeTemplate.fields
+        .map((f) => `${f.labelEn}: ${formValues[f.key] || ''}`)
+        .join('\n');
+      const polishedBody = await silentGenerateDocument({
+        templateTitle: activeTemplate.nameEn,
+        category: activeTemplate.category,
+        formSummary,
+        baseBody: baseGenerated.body,
+        targetStandard,
+        targetLanguageName: activeLanguage.label,
+      });
+      setDocContent((prev) => ({ ...prev, body: polishedBody }));
+    } catch {
+      // Base generated content is already displayed cleanly
+    } finally {
+      setIsGenerating(false);
+      setActiveStatusLabel(null);
+      await persistCurrentDraft('Regenerated Draft').catch(() => {});
+    }
+  };
+
+  // Layer 1: Silent Writing Assistant & Voice Rewrite
+  const handleSendChat = async (instruction: string) => {
+    const userMsg: ChatMessage = {
+      id: `msg-u-${Date.now()}`,
+      role: 'user',
+      text: instruction,
+      timestamp: Date.now(),
+    };
+    setChatMessages((prev) => [...prev, userMsg]);
+    setIsChatBusy(true);
+    setActiveStatusLabel(t.status.refining);
+
+    try {
+      const result = await silentChatRewrite({
+        instruction,
+        templateTitle: activeTemplate.nameEn,
+        currentBody: docContent.body,
+        currentSubject: docContent.subjectLine,
+        targetLanguageName: activeLanguage.label,
+      });
+      setChatMessages((prev) => [
+        ...prev,
+        {
+          id: `msg-a-${Date.now()}`,
+          role: 'assistant',
+          text: result.reply,
+          timestamp: Date.now(),
+          proposedBody: result.updatedBody || undefined,
+          proposedSubject: result.updatedSubject || undefined,
+          applied: false,
+        },
+      ]);
+    } catch {
+      setChatMessages((prev) => [
+        ...prev,
+        {
+          id: `msg-a-${Date.now()}`,
+          role: 'assistant',
+          text: 'Could not prepare that revision right now. Try adjusting your phrasing or editing directly on the sheet.',
+          timestamp: Date.now(),
+        },
+      ]);
+    } finally {
+      setIsChatBusy(false);
+      setActiveStatusLabel(null);
+    }
+  };
+
+  const handleApplyChatProposal = async (
+    messageId: string,
+    proposedBody: string,
+    proposedSubject?: string
+  ) => {
+    pushUndoSnapshot(false);
+    await persistCurrentDraft('Before Assistant Revision').catch(() => {});
+    setDocContent((prev) => ({
+      ...prev,
+      body: proposedBody,
+      subjectLine: proposedSubject?.trim() ? proposedSubject : prev.subjectLine,
+    }));
+    setChatMessages((prev) =>
+      prev.map((m) => (m.id === messageId ? { ...m, applied: true } : m))
+    );
+  };
+
+  // Floating Inline Text-Selection Action on Paper Stage
+  const handleInlineSelectionAction = async (
+    selectedText: string,
+    action: InlineSelectionAction
+  ) => {
+    setActiveStatusLabel(action === 'grammar' ? t.status.polishing : t.status.refining);
+    try {
+      const replacement = await silentInlineTransform(selectedText, action);
+      if (replacement && replacement !== selectedText) {
+        pushUndoSnapshot(false);
+        await persistCurrentDraft(`Inline ${action}`).catch(() => {});
+        setDocContent((prev) => ({
+          ...prev,
+          body: prev.body.replace(selectedText, replacement),
+        }));
+      }
+    } catch {
+      // Leave selection unchanged cleanly
+    } finally {
+      setActiveStatusLabel(null);
+    }
+  };
+
+  // Layer 2: Silent Auto Grammar & Spelling
+  const handleRunGrammarCheck = async () => {
+    setIsCheckingGrammar(true);
+    setActiveStatusLabel(t.status.polishing);
+    try {
+      const issues = await silentCheckGrammar(docContent.body);
+      setGrammarIssues(issues);
+    } catch {
+      setGrammarIssues([]);
+    } finally {
+      setIsCheckingGrammar(false);
+      setActiveStatusLabel(null);
+    }
+  };
+
+  const handleApplyGrammarFix = (issue: GrammarIssue) => {
+    pushUndoSnapshot(false);
+    setDocContent((prev) => ({
+      ...prev,
+      body: prev.body.replace(issue.original, issue.suggestion),
+    }));
+    setGrammarIssues((prev) => (prev ? prev.filter((i) => i.id !== issue.id) : null));
+  };
+
+  const handleApplyAllGrammarFixes = () => {
+    if (!grammarIssues || grammarIssues.length === 0) return;
+    pushUndoSnapshot(false);
+    setDocContent((prev) => {
+      let nextBody = prev.body;
+      for (const issue of grammarIssues) {
+        nextBody = nextBody.replace(issue.original, issue.suggestion);
+      }
+      return { ...prev, body: nextBody };
+    });
+    setGrammarIssues([]);
+  };
+
+  // Layer 3: Silent Opt-in Clarity Upgrade
+  const handleRunAutoEnhance = async () => {
+    setIsEnhancing(true);
+    setActiveStatusLabel(t.status.refining);
+    try {
+      const preview = await silentAutoEnhance(docContent.body, activeTemplate.nameEn);
+      setEnhancePreview(preview);
+    } catch {
+      setEnhancePreview(null);
+    } finally {
+      setIsEnhancing(false);
+      setActiveStatusLabel(null);
+    }
+  };
+
+  const handleApplyEnhance = async () => {
+    if (!enhancePreview) return;
+    pushUndoSnapshot(false);
+    await persistCurrentDraft('Before Clarity Upgrade').catch(() => {});
+    setDocContent((prev) => ({ ...prev, body: enhancePreview.enhanced }));
+    setEnhancePreview(null);
+  };
+
+  // ATS Score & Keyword Match
+  const handleRunAtsMatch = (jobDescription: string) => {
+    const fullDocText = `${docContent.documentTitle}\n${docContent.senderTitle || ''}\n${docContent.senderContact}\n${docContent.body}`;
+    setAtsResult(analyzeAtsMatch(fullDocText, jobDescription));
+    setXrayEnabled(true);
+  };
+
+  const handleInsertMissingKeyword = (keyword: string) => {
+    pushUndoSnapshot(false);
+    setDocContent((prev) => {
+      const skillsHeadingMatch = prev.body.match(
+        /(CORE COMPETENCIES|DIGITAL & ORGANISATIONAL SKILLS)\n([^\n]+)/
+      );
+      if (skillsHeadingMatch) {
+        const fullMatch = skillsHeadingMatch[0];
+        if (!fullMatch.toLowerCase().includes(keyword.toLowerCase())) {
+          return {
+            ...prev,
+            body: prev.body.replace(fullMatch, `${fullMatch}, ${keyword}`),
+          };
+        }
+      }
+      return {
+        ...prev,
+        body: `${prev.body}\n\nAdditional Alignment: ${keyword}`,
+      };
+    });
+
+    setAtsResult((prev) => {
+      if (!prev) return null;
+      const remaining = prev.missingKeywords.filter((k) => k !== keyword);
+      const matched = prev.matchedKeywords.includes(keyword)
+        ? prev.matchedKeywords
+        : [...prev.matchedKeywords, keyword];
+      const total = matched.length + remaining.length;
+      const newScore =
+        total > 0 ? Math.min(99, Math.round((matched.length / total) * 82 + 16)) : prev.score;
+      return {
+        ...prev,
+        score: Math.max(prev.score, newScore),
+        matchedKeywords: matched,
+        missingKeywords: remaining,
+        suggestions: prev.suggestions.filter((s) => s.keyword !== keyword),
+      };
+    });
+  };
+
+  // Export Actions (wired into Zone 1 Top Bar & Command Palette)
+  const handleExportWord = useCallback(() => {
+    exportAsWordDoc(docContent, profile, {
+      showLetterhead,
+      showSignature,
+      style: paperStyle,
+      paperSize,
+      rtl: isRtl,
+      fileName: `${activeTemplate.id}-${docContent.documentTitle}`,
+    });
+  }, [activeTemplate.id, docContent, isRtl, paperSize, paperStyle, profile, showLetterhead, showSignature]);
+
+  const handlePrintPdf = useCallback(() => {
+    window.setTimeout(() => triggerAtsPrintPdf(), 60);
+  }, []);
+
+  // Profile & Signature Management
+  const handleSaveMasterProfile = async (next: MasterProfile) => {
+    await saveMasterProfile(next);
+    setProfile(next);
+  };
+
+  const handleSaveQuickSignature = (signatureDataUrl: string) => {
+    const nextProfile: MasterProfile = {
+      ...profile,
+      signatureDataUrl,
+      updatedAt: Date.now(),
+    };
+    setProfile(nextProfile);
+    saveMasterProfile(nextProfile).catch(() => {});
+    setSaveStatusText(signatureDataUrl ? 'Signature saved' : 'Using default signature');
+  };
+
+  const handleOpenDraft = (draft: SavedDraft) => {
+    setActiveDraftId(draft.id);
+    setActiveTemplateId(draft.templateId);
+    setFormValues(draft.values);
+    setLineItems(draft.lineItems ?? []);
+    setDocContent(draft.content);
+    setPaperStyle(draft.style);
+    setTargetStandard(draft.targetStandard || settings.defaultStandard);
+    setPaperSize(draft.paperSize || settings.paperSize);
+    setShowLetterhead(draft.showLetterhead);
+    setShowSignature(draft.showSignature);
+    setGrammarIssues(null);
+    setEnhancePreview(null);
+    setAtsResult(null);
+    setActiveSection('studio');
+    clearHistory();
+  };
+
+  const handleDuplicateDraft = async (draft: SavedDraft) => {
+    const now = Date.now();
+    const copy: SavedDraft = {
+      ...draft,
+      id: `draft-${now}`,
+      title: `${draft.title} (Copy)`,
+      createdAt: now,
+      updatedAt: now,
+      versions: [
+        {
+          id: `ver-${now}`,
+          timestamp: now,
+          note: 'Duplicated Draft',
+          values: { ...draft.values },
+          content: { ...draft.content },
+          lineItems: draft.lineItems ? [...draft.lineItems] : undefined,
+        },
+      ],
+    };
+    await saveDraft(copy);
+    setDrafts(await listDrafts());
+  };
+
+  const handleDeleteDraft = async (id: string) => {
+    await deleteDraft(id);
+    setDrafts(await listDrafts());
+  };
+
+  const handleRestoreVersion = async (draft: SavedDraft, version: DraftVersion) => {
+    const restored: SavedDraft = {
+      ...draft,
+      values: { ...version.values },
+      content: { ...version.content },
+      lineItems: version.lineItems ? [...version.lineItems] : draft.lineItems,
+      updatedAt: Date.now(),
+    };
+    await saveDraft(restored);
+    setDrafts(await listDrafts());
+    handleOpenDraft(restored);
+  };
+
+  const isStudio = activeSection === 'studio';
+  const inspectorLabels =
+    settings.languageCode === 'bn'
+      ? { details: 'তথ্য', assistant: 'অ্যাসিস্ট্যান্ট', review: 'রিভিউ' }
+      : { details: 'Details', assistant: 'Assistant', review: 'Review' };
+
+  return (
+    <div className="h-screen w-screen overflow-hidden flex flex-col bg-[#F8FAFC] dark:bg-slate-950 text-slate-900 dark:text-slate-100">
+      {/* Offline Banner (only shown when disconnected) */}
+      {!onlineStatus && (
+        <div className="no-print px-4 py-1 bg-amber-50 dark:bg-amber-950/80 border-b border-amber-200 dark:border-amber-800 text-amber-900 dark:text-amber-200 text-[11.5px] flex items-center justify-center gap-2 shrink-0">
+          <WifiOff className="w-3.5 h-3.5 shrink-0" />
+          <span>{t.offlineBanner}</span>
+        </div>
+      )}
+
+      {/* ZONE 1: Single Sleek Top Title & Action Bar (48px) */}
+      <ErrorBoundary sectionName="Top Action Bar">
+        <TopTitleActionBar
+          languageCode={settings.languageCode}
+          sidebarOpen={sidebarOpen}
+          onToggleSidebar={() => setSidebarOpen((v) => !v)}
+          onGoToStudio={() => setActiveSection('studio')}
+          documentTitle={docContent.documentTitle}
+          onChangeDocumentTitle={(nextTitle) =>
+            handleDirectContentPatch({ documentTitle: nextTitle })
+          }
+          targetStandard={targetStandard}
+          standardGuidance={contextGuidance}
+          onSelectTargetStandard={handleSelectTargetStandard}
+          canUndo={canUndo}
+          canRedo={canRedo}
+          onUndo={handleUndo}
+          onRedo={handleRedo}
+          paperStyle={paperStyle}
+          onChangeStyle={setPaperStyle}
+          paperSize={paperSize}
+          showLetterhead={showLetterhead}
+          onToggleLetterhead={() => setShowLetterhead((v) => !v)}
+          showSignature={showSignature}
+          onToggleSignature={() => setShowSignature((v) => !v)}
+          onSaveSnapshot={() => {
+            persistCurrentDraft('Manual Snapshot').catch(() => {});
+          }}
+          isBusy={isGenerating || isCheckingGrammar || isEnhancing || isChatBusy}
+          onPrintPdf={handlePrintPdf}
+          onExportWord={handleExportWord}
+          onOpenEmailModal={() => setEmailModalOpen(true)}
+          showStudioControls={isStudio}
+        />
+      </ErrorBoundary>
+
+      {/* MIDDLE ROW: ZONE 2 (Left Navigator) + ZONE 3 (Center Document Stage) + ZONE 4 (Right Inspector) */}
+      <div className="flex-1 min-h-0 flex overflow-hidden">
+        {/* ZONE 2: Collapsible Left Navigator (230px) */}
+        <ErrorBoundary sectionName="Left Navigator">
+          <SidebarRail
+            open={sidebarOpen}
+            languageCode={settings.languageCode}
+            theme={settings.theme}
+            onToggleTheme={() =>
+              handleUpdateSettings({
+                ...settings,
+                theme: settings.theme === 'dark' ? 'light' : 'dark',
+              }).catch(() => {})
+            }
+            activeSection={activeSection}
+            onSelectSection={setActiveSection}
+            activeTemplateId={activeTemplateId}
+            onSelectTemplate={handleSelectTemplate}
+            draftCount={drafts.length}
+            onOpenSettings={() => setSettingsOpen(true)}
+            onOpenAbout={() => setAboutOpen(true)}
+            onOpenCommandPalette={() => setCommandOpen(true)}
+          />
+        </ErrorBoundary>
+
+        {activeSection === 'profile' ? (
+          <ErrorBoundary sectionName="Master Profile Vault">
+            <ProfileVaultView
+              profile={profile}
+              languageCode={settings.languageCode}
+              onSaveProfile={handleSaveMasterProfile}
+            />
+          </ErrorBoundary>
+        ) : activeSection === 'drafts' ? (
+          <ErrorBoundary sectionName="Saved Drafts Vault">
+            <DraftsVaultView
+              drafts={drafts}
+              languageCode={settings.languageCode}
+              onOpenDraft={handleOpenDraft}
+              onDuplicateDraft={handleDuplicateDraft}
+              onDeleteDraft={handleDeleteDraft}
+              onRestoreVersion={handleRestoreVersion}
+              onBackToStudio={() => setActiveSection('studio')}
+            />
+          </ErrorBoundary>
+        ) : (
+          <main className="flex-1 min-w-0 h-full flex overflow-hidden">
+            {/* ZONE 3: Center Document Stage (Primary centerpiece, maximum width, #EAECEF) */}
+            <ErrorBoundary sectionName="Document Stage">
+              <A4PreviewPanel
+                template={activeTemplate}
+                content={docContent}
+                profile={profile}
+                style={paperStyle}
+                paperSize={paperSize}
+                zoom={zoom}
+                targetStandard={targetStandard}
+                rtl={isRtl}
+                showLetterhead={showLetterhead}
+                showSignature={showSignature}
+                xrayEnabled={xrayEnabled}
+                onToggleXray={() => setXrayEnabled((v) => !v)}
+                languageCode={settings.languageCode}
+                emailModalOpen={emailModalOpen}
+                onSetEmailModalOpen={setEmailModalOpen}
+                onDirectContentPatch={handleDirectContentPatch}
+                onOpenSignatureModal={() => setSignatureModalOpen(true)}
+                onInlineSelectionAction={handleInlineSelectionAction}
+                onReportStageMetrics={handleReportStageMetrics}
+              />
+            </ErrorBoundary>
+
+            {/* ZONE 4: Sleek Right Inspector Panel (330px, #FFFFFF, 1px solid #E2E8F0 left border) */}
+            <ErrorBoundary sectionName="Right Inspector">
+              <aside className="no-print w-[330px] shrink-0 h-full bg-white dark:bg-slate-900 border-l border-[#E2E8F0] dark:border-slate-800 flex flex-col">
+                {/* Clean 3-Tab Segmented Control: Details | Assistant | Review */}
+                <div className="px-3 py-2.5 border-b border-[#E2E8F0] dark:border-slate-800 shrink-0 bg-white dark:bg-slate-900">
+                  <div
+                    className="grid grid-cols-3 gap-1 p-0.5 bg-slate-100 dark:bg-slate-800 rounded-md border border-[#E2E8F0] dark:border-slate-700"
+                    role="tablist"
+                    aria-label="Document Inspector"
+                  >
+                    {(['details', 'assistant', 'review'] as InspectorTab[]).map((tabKey) => {
+                      const active = activeInspectorTab === tabKey;
+                      return (
+                        <button
+                          key={tabKey}
+                          type="button"
+                          role="tab"
+                          aria-selected={active}
+                          onClick={() => setActiveInspectorTab(tabKey)}
+                          className={`py-1.5 px-2 text-xs font-semibold rounded-[5px] transition-colors whitespace-nowrap text-center ${
+                            active
+                              ? 'bg-white dark:bg-slate-900 text-slate-950 dark:text-white shadow-xs'
+                              : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
+                          }`}
+                        >
+                          {inspectorLabels[tabKey]}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {/* Inspector Content */}
+                <div className="flex-1 min-h-0 overflow-hidden">
+                  {activeInspectorTab === 'details' && (
+                    <QuickFormPanel
+                      template={activeTemplate}
+                      values={formValues}
+                      lineItems={lineItems}
+                      content={docContent}
+                      languageCode={settings.languageCode}
+                      standardGuidance={contextGuidance}
+                      voiceLocale={settings.voiceLocale}
+                      onChangeVoiceLocale={(loc) =>
+                        handleUpdateSettings({ ...settings, voiceLocale: loc }).catch(() => {})
+                      }
+                      currency={settings.defaultCurrency}
+                      isGenerating={isGenerating}
+                      voiceState={voice}
+                      onFieldChange={handleFieldChange}
+                      onLineItemsChange={handleLineItemsChange}
+                      onAutoFillFromProfile={handleAutoFillFromProfile}
+                      onGenerate={handleGenerateReadyDocument}
+                      onDirectContentEdit={handleDirectContentPatch}
+                    />
+                  )}
+
+                  {activeInspectorTab === 'assistant' && (
+                    <AiChatVoicePanel
+                      messages={chatMessages}
+                      languageCode={settings.languageCode}
+                      voiceLocale={settings.voiceLocale}
+                      onChangeVoiceLocale={(loc) =>
+                        handleUpdateSettings({ ...settings, voiceLocale: loc }).catch(() => {})
+                      }
+                      isBusy={isChatBusy}
+                      voiceState={voice}
+                      onSendMessage={handleSendChat}
+                      onApplyProposal={handleApplyChatProposal}
+                    />
+                  )}
+
+                  {activeInspectorTab === 'review' && (
+                    <AtsEnhancePanel
+                      languageCode={settings.languageCode}
+                      category={activeTemplate.category}
+                      layoutKind={activeTemplate.layoutKind}
+                      content={docContent}
+                      showLetterhead={showLetterhead}
+                      showSignature={showSignature}
+                      supportsAts={activeTemplate.supportsAts}
+                      xrayEnabled={xrayEnabled}
+                      onToggleXray={() => setXrayEnabled((v) => !v)}
+                      grammarIssues={grammarIssues}
+                      isCheckingGrammar={isCheckingGrammar}
+                      onRunGrammarCheck={handleRunGrammarCheck}
+                      onApplyGrammarFix={handleApplyGrammarFix}
+                      onApplyAllGrammarFixes={handleApplyAllGrammarFixes}
+                      enhancePreview={enhancePreview}
+                      isEnhancing={isEnhancing}
+                      onRunAutoEnhance={handleRunAutoEnhance}
+                      onApplyEnhance={handleApplyEnhance}
+                      onKeepOriginal={() => setEnhancePreview(null)}
+                      atsResult={atsResult}
+                      onRunAtsMatch={handleRunAtsMatch}
+                      onInsertMissingKeyword={handleInsertMissingKeyword}
+                    />
+                  )}
+                </div>
+              </aside>
+            </ErrorBoundary>
+          </main>
+        )}
+      </div>
+
+      {/* ZONE 5: Bottom Native Desktop Status Bar (28px) */}
+      <ErrorBoundary sectionName="Status Bar">
+        <BottomStatusBar
+          isOnline={onlineStatus}
+          liveSync={liveSync}
+          activeStatusLabel={activeStatusLabel}
+          saveStatusText={saveStatusText}
+          languageCode={settings.languageCode}
+          customLanguageName={settings.customLanguageName}
+          onChangeLanguage={(code) => {
+            const langOpt = getLanguageOption(code, settings.customLanguageName);
+            handleUpdateSettings({
+              ...settings,
+              languageCode: code,
+              voiceLocale: langOpt.voiceLocale,
+            }).catch(() => {});
+          }}
+          onChangeCustomLanguageName={(name) =>
+            handleUpdateSettings({ ...settings, customLanguageName: name }).catch(() => {})
+          }
+          paperSize={paperSize}
+          onChangePaperSize={(nextSize) => {
+            setPaperSize(nextSize);
+            handleUpdateSettings({ ...settings, paperSize: nextSize }).catch(() => {});
+          }}
+          wordCount={wordCount}
+          charCount={charCount}
+          zoom={zoom}
+          onChangeZoom={setZoom}
+          onFitZoom={handleFitZoom}
+          onOpenAbout={() => setAboutOpen(true)}
+          showDocumentMetrics={isStudio}
+        />
+      </ErrorBoundary>
+
+      {/* Ctrl+K Command Palette */}
+      <CommandPalette
+        open={commandOpen}
+        languageCode={settings.languageCode}
+        theme={settings.theme}
+        paperSize={paperSize}
+        onClose={() => setCommandOpen(false)}
+        onSelectTemplate={handleSelectTemplate}
+        onOpenProfile={() => setActiveSection('profile')}
+        onOpenDrafts={() => setActiveSection('drafts')}
+        onOpenSettings={() => setSettingsOpen(true)}
+        onOpenAbout={() => setAboutOpen(true)}
+        onToggleTheme={() =>
+          handleUpdateSettings({
+            ...settings,
+            theme: settings.theme === 'dark' ? 'light' : 'dark',
+          }).catch(() => {})
+        }
+        onTogglePaperSize={() => {
+          const nextSize: PaperSize = paperSize === 'a4' ? 'letter' : 'a4';
+          setPaperSize(nextSize);
+          handleUpdateSettings({ ...settings, paperSize: nextSize }).catch(() => {});
+        }}
+        onToggleXray={() => {
+          setActiveSection('studio');
+          setXrayEnabled((v) => !v);
+        }}
+        onRunGrammar={() => {
+          setActiveSection('studio');
+          setActiveInspectorTab('review');
+          handleRunGrammarCheck().catch(() => {});
+        }}
+        onPrintPdf={handlePrintPdf}
+        onExportWord={handleExportWord}
+        onOpenEmailModal={() => {
+          setActiveSection('studio');
+          setEmailModalOpen(true);
+        }}
+      />
+
+      {/* Quick Draw / Upload Digital Signature Modal */}
+      <QuickSignatureModal
+        open={signatureModalOpen}
+        currentSignatureUrl={profile.signatureDataUrl}
+        signerName={docContent.senderName || profile.fullName}
+        onSaveSignature={handleSaveQuickSignature}
+        onClose={() => setSignatureModalOpen(false)}
+      />
+
+      {/* Preferences Modal */}
+      <SettingsModal
+        open={settingsOpen}
+        settings={settings}
+        onUpdateSettings={(next) => {
+          handleUpdateSettings(next).catch(() => {});
+        }}
+        onVaultRestored={hydrateVault}
+        onClose={() => setSettingsOpen(false)}
+      />
+
+      {/* Understated About FolioDesk Modal */}
+      <AboutModal
+        open={aboutOpen}
+        onClose={() => setAboutOpen(false)}
+        isOnline={onlineStatus}
+        liveSync={liveSync}
+        onCheckUpdates={() => {
+          triggerLiveSync(settings.manifestUrl).catch(() => {});
+        }}
+      />
+    </div>
+  );
+}

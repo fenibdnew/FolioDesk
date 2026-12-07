@@ -1,0 +1,6 @@
+{
+  "name": "FolioDesk",
+  "description": "Offline-first professional document and career studio with 21 structured templates, Master Profile Vault, live A4 preview, ATS matching, voice dictation, and AI writing co-pilot.",
+  "requestFramePermissions": ["microphone"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

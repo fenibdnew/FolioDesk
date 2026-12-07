@@ -1,16 +1,19 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  AlignLeft,
   Check,
   ChevronDown,
   Download,
   FileDown,
   FileText,
+  History,
   LayoutTemplate,
   Loader2,
   Mail,
   PanelLeft,
   PenTool,
   Printer,
+  QrCode,
   Redo2,
   Save,
   Stamp,
@@ -41,10 +44,16 @@ interface TopTitleActionBarProps {
   onToggleLetterhead: () => void;
   showSignature: boolean;
   onToggleSignature: () => void;
+  supportsVerificationQr: boolean;
+  showVerificationQr: boolean;
+  onToggleVerificationQr: () => void;
+  versionCount: number;
+  onOpenHistory: () => void;
   onSaveSnapshot: () => void;
   isBusy: boolean;
   onPrintPdf: () => void;
   onExportWord: () => void;
+  onCopyAtsPlainText: () => void;
   onOpenEmailModal: () => void;
   showStudioControls: boolean;
 }
@@ -84,12 +93,12 @@ const STYLE_OPTIONS: StyleMeta[] = [
 ];
 
 const STANDARD_SHORT_LABELS: Record<TargetStandardId, string> = {
-  'enterprise-mnc': 'Enterprise / MNC',
-  'startup-sme': 'Startup / SME',
-  'gov-ngo': 'Govt / UN-NGO',
-  'europe-uk': 'Europe / UK',
-  'mea-asia': 'Gulf / Asia',
-  'official-protocol': 'Official / B2B',
+  'enterprise-mnc': 'Enterprise & MNC',
+  'startup-sme': 'Startup & SME',
+  'gov-ngo': 'Government & UN/NGO',
+  'europe-uk': 'Europe & UK',
+  'mea-asia': 'Middle East & Asia',
+  'official-protocol': 'Official & B2B',
 };
 
 function StyleWireframeThumb({ id }: { id: PaperTemplateStyle }) {
@@ -172,10 +181,16 @@ export function TopTitleActionBar({
   onToggleLetterhead,
   showSignature,
   onToggleSignature,
+  supportsVerificationQr,
+  showVerificationQr,
+  onToggleVerificationQr,
+  versionCount,
+  onOpenHistory,
   onSaveSnapshot,
   isBusy,
   onPrintPdf,
   onExportWord,
+  onCopyAtsPlainText,
   onOpenEmailModal,
   showStudioControls,
 }: TopTitleActionBarProps) {
@@ -427,6 +442,43 @@ export function TopTitleActionBar({
             <span className="hidden lg:inline">{t.preview.signature}</span>
           </button>
 
+          {/* Verification QR Toggle (Active on Letters, Certificates, Quotations, Invoices) */}
+          <button
+            type="button"
+            onClick={onToggleVerificationQr}
+            disabled={!supportsVerificationQr}
+            aria-pressed={supportsVerificationQr && showVerificationQr}
+            title={
+              supportsVerificationQr
+                ? 'Toggle Pure-SVG Document Verification QR & Hash'
+                : 'Verification QR is available on Letters, Certificates, Quotations & Invoices (omitted on ATS Resumes)'
+            }
+            className={`h-8 px-2.5 text-xs font-medium rounded-md border inline-flex items-center gap-1.5 whitespace-nowrap transition-colors disabled:opacity-40 disabled:pointer-events-none ${
+              supportsVerificationQr && showVerificationQr
+                ? 'bg-slate-100 dark:bg-slate-800 border-slate-300 dark:border-slate-600 text-slate-900 dark:text-white'
+                : 'bg-white dark:bg-slate-900 border-[#E2E8F0] dark:border-slate-800 text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100 hover:bg-slate-50 dark:hover:bg-slate-800'
+            }`}
+          >
+            <QrCode className="w-3.5 h-3.5" />
+            <span className="hidden xl:inline">QR</span>
+          </button>
+
+          {/* Version History Timeline Button */}
+          <button
+            type="button"
+            onClick={onOpenHistory}
+            title="Version History Timeline"
+            aria-label="Version History Timeline"
+            className="h-8 px-2 rounded-md border border-[#E2E8F0] dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 inline-flex items-center justify-center gap-1 transition-colors shrink-0"
+          >
+            <History className="w-3.5 h-3.5" />
+            {versionCount > 0 && (
+              <span className="text-[10.5px] font-mono tabular-nums text-slate-500 dark:text-slate-400">
+                {versionCount}
+              </span>
+            )}
+          </button>
+
           {/* Save Icon Button */}
           <button
             type="button"
@@ -461,7 +513,7 @@ export function TopTitleActionBar({
             {exportMenuOpen && (
               <div
                 role="menu"
-                className="absolute right-0 mt-1.5 w-56 rounded-xl bg-white dark:bg-slate-900 border border-[#E2E8F0] dark:border-slate-700 shadow-xl py-1.5 z-50"
+                className="absolute right-0 mt-1.5 w-60 rounded-xl bg-white dark:bg-slate-900 border border-[#E2E8F0] dark:border-slate-700 shadow-xl py-1.5 z-50"
               >
                 <button
                   type="button"
@@ -472,11 +524,11 @@ export function TopTitleActionBar({
                   }}
                   className="w-full px-3.5 py-2 text-left text-xs font-medium text-slate-800 dark:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center gap-2.5"
                 >
-                  <Printer className="w-3.5 h-3.5 text-slate-500 dark:text-slate-400" />
+                  <Printer className="w-3.5 h-3.5 text-slate-500 dark:text-slate-400 shrink-0" />
                   <div>
-                    <div className="font-semibold">{t.preview.printPdf}</div>
+                    <div className="font-semibold">Vector ATS PDF</div>
                     <div className="text-[10px] text-slate-500 dark:text-slate-400">
-                      Text-selectable vector PDF ({paperSize === 'letter' ? 'US Letter' : 'A4'})
+                      Text-selectable print vector ({paperSize === 'letter' ? 'US Letter' : 'A4'})
                     </div>
                   </div>
                 </button>
@@ -490,11 +542,29 @@ export function TopTitleActionBar({
                   }}
                   className="w-full px-3.5 py-2 text-left text-xs font-medium text-slate-800 dark:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center gap-2.5"
                 >
-                  <FileDown className="w-3.5 h-3.5 text-slate-500 dark:text-slate-400" />
+                  <FileDown className="w-3.5 h-3.5 text-slate-500 dark:text-slate-400 shrink-0" />
                   <div>
-                    <div className="font-semibold">{t.preview.exportWord}</div>
+                    <div className="font-semibold">Editable Word (.docx XML)</div>
                     <div className="text-[10px] text-slate-500 dark:text-slate-400">
-                      Clean editable Microsoft Word file
+                      Word XML document for Word &amp; Docs
+                    </div>
+                  </div>
+                </button>
+
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    setExportMenuOpen(false);
+                    onCopyAtsPlainText();
+                  }}
+                  className="w-full px-3.5 py-2 text-left text-xs font-medium text-slate-800 dark:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center gap-2.5"
+                >
+                  <AlignLeft className="w-3.5 h-3.5 text-slate-500 dark:text-slate-400 shrink-0" />
+                  <div>
+                    <div className="font-semibold">ATS Portal Plain Text</div>
+                    <div className="text-[10px] text-slate-500 dark:text-slate-400">
+                      1-click clean text copy for job portals
                     </div>
                   </div>
                 </button>
@@ -508,28 +578,13 @@ export function TopTitleActionBar({
                   }}
                   className="w-full px-3.5 py-2 text-left text-xs font-medium text-slate-800 dark:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center gap-2.5"
                 >
-                  <Mail className="w-3.5 h-3.5 text-slate-500 dark:text-slate-400" />
+                  <Mail className="w-3.5 h-3.5 text-slate-500 dark:text-slate-400 shrink-0" />
                   <div>
-                    <div className="font-semibold">{t.preview.copyEmail}</div>
+                    <div className="font-semibold">Ready-to-Send Email</div>
                     <div className="text-[10px] text-slate-500 dark:text-slate-400">
-                      Subject suggestions &amp; plain email copy
+                      3 subject lines &amp; attachment reminder
                     </div>
                   </div>
-                </button>
-
-                <div className="my-1 border-t border-slate-100 dark:border-slate-800" />
-
-                <button
-                  type="button"
-                  role="menuitem"
-                  onClick={() => {
-                    setExportMenuOpen(false);
-                    onPrintPdf();
-                  }}
-                  className="w-full px-3.5 py-2 text-left text-xs font-medium text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center gap-2.5"
-                >
-                  <Printer className="w-3.5 h-3.5 text-slate-500 dark:text-slate-400" />
-                  <span>{t.preview.printDoc}</span>
                 </button>
               </div>
             )}

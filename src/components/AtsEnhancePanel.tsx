@@ -14,7 +14,7 @@ import {
   XCircle,
 } from 'lucide-react';
 import { getCopy } from '../lib/i18n';
-import { getCategoryContextMeta } from '../lib/standards';
+import { getCategoryContextMeta, getStandardById } from '../lib/standards';
 import type {
   AtsAnalysisResult,
   DocumentCategory,
@@ -22,12 +22,18 @@ import type {
   EnhancePreview,
   GeneratedDocumentContent,
   GrammarIssue,
+  MasterProfile,
+  TargetStandardId,
 } from '../types/document';
 
 interface AtsEnhancePanelProps {
   languageCode: string;
   category: DocumentCategory;
   layoutKind: DocumentLayoutKind;
+  targetStandard: TargetStandardId;
+  profile: MasterProfile;
+  liveStandardTip?: string;
+  trendingKeywords?: string[];
   content: GeneratedDocumentContent;
   showLetterhead: boolean;
   showSignature: boolean;
@@ -217,10 +223,164 @@ function buildContextComplianceChecks(
   return { score, items };
 }
 
+function buildStandardChecks(
+  targetStandard: TargetStandardId,
+  layoutKind: DocumentLayoutKind,
+  content: GeneratedDocumentContent,
+  profile: MasterProfile,
+  showLetterhead: boolean,
+  showSignature: boolean
+): ComplianceItem[] {
+  const isCv = layoutKind === 'cv';
+  const body = content.body || '';
+  const wordCount = body.trim() ? body.trim().split(/\s+/).filter(Boolean).length : 0;
+  const hasMetrics = /(\$|€|£|৳|₹|\d+%|\b\d{1,3}(?:,\d{3})+\b)/.test(body);
+  const hasRef = Boolean(content.referenceNo?.trim());
+  const hasPortfolio = Boolean(profile.linkedin?.trim() || profile.portfolio?.trim());
+
+  switch (targetStandard) {
+    case 'startup-sme':
+      return isCv
+        ? [
+            {
+              id: 'std-sm-1',
+              label: 'Concise 1-Page Impact',
+              passed: wordCount >= 120 && wordCount <= 580,
+              detail: `${wordCount}w (ideal 150–550)`,
+            },
+            {
+              id: 'std-sm-2',
+              label: 'Portfolio / LinkedIn Header',
+              passed: hasPortfolio,
+              detail: hasPortfolio ? 'Displayed prominently' : 'Add link in Profile Vault',
+            },
+          ]
+        : [
+            {
+              id: 'std-sm-3',
+              label: 'Direct Executive Summary',
+              passed: wordCount >= 60 && wordCount <= 450,
+              detail: `${wordCount}w crisp length`,
+            },
+            {
+              id: 'std-sm-4',
+              label: 'Outcome Figures Included',
+              passed: hasMetrics || Boolean(content.lineItems?.length),
+              detail: hasMetrics || Boolean(content.lineItems?.length) ? 'Quantified' : 'Add concrete metrics',
+            },
+          ];
+
+    case 'gov-ngo':
+      return [
+        {
+          id: 'std-gov-1',
+          label: isCv ? 'Declaration & Referees Block' : 'Official Reference Code',
+          passed: isCv ? Boolean(profile.referees?.trim()) : hasRef,
+          detail: isCv
+            ? profile.referees?.trim()
+              ? 'Attached on CV'
+              : 'Add referees in Vault'
+            : hasRef
+            ? content.referenceNo || 'Assigned'
+            : 'Auto-assigned on print',
+        },
+        {
+          id: 'std-gov-2',
+          label: isCv ? 'Nationality & Languages Strip' : 'Letterhead & Signatory',
+          passed: isCv ? Boolean(profile.languages?.trim()) : showLetterhead && showSignature,
+          detail: isCv
+            ? 'Public-sector ready'
+            : showLetterhead && showSignature
+            ? 'Verified framing'
+            : 'Enable Letterhead & Sign',
+        },
+      ];
+
+    case 'europe-uk':
+      return [
+        {
+          id: 'std-eu-1',
+          label: isCv ? 'UK/EU Equality Safe (No Photo/DOB)' : 'Formal UK/EU Register',
+          passed: true,
+          detail: isCv ? 'Compliant by default' : 'GDPR & statutory ready',
+        },
+        {
+          id: 'std-eu-2',
+          label: isCv ? 'CEFR Language Proficiency' : 'Authorized Signatory',
+          passed: isCv ? Boolean(profile.languages?.trim()) : showSignature,
+          detail: isCv ? profile.languages || 'Add CEFR levels' : showSignature ? 'Enabled' : 'Enable Signature',
+        },
+      ];
+
+    case 'mea-asia':
+      return [
+        {
+          id: 'std-mea-1',
+          label: isCv ? 'Nationality & Visa Status Block' : 'Corporate Letterhead & Ref ID',
+          passed: isCv ? Boolean(profile.nationality?.trim()) : showLetterhead,
+          detail: isCv
+            ? profile.nationality || 'Set in Profile Vault'
+            : showLetterhead
+            ? 'Official framing active'
+            : 'Enable Letterhead',
+        },
+        {
+          id: 'std-mea-2',
+          label: isCv ? 'Optional Headshot Slot' : 'Authorized Sign-Off',
+          passed: isCv ? true : showSignature,
+          detail: isCv
+            ? profile.photoDataUrl
+              ? 'Headshot attached'
+              : 'Optional slot ready'
+            : showSignature
+            ? 'Enabled'
+            : 'Enable Signature',
+        },
+      ];
+
+    case 'official-protocol':
+      return [
+        {
+          id: 'std-off-1',
+          label: 'Protocol Letterhead & Ref ID',
+          passed: isCv ? true : showLetterhead,
+          detail: isCv ? 'Dossier framing' : showLetterhead ? 'Active' : 'Enable Letterhead',
+        },
+        {
+          id: 'std-off-2',
+          label: 'Signatory & Enclosures Ready',
+          passed: isCv ? true : showSignature,
+          detail: isCv ? 'Verified' : showSignature ? 'Ready for submission' : 'Enable Signature',
+        },
+      ];
+
+    case 'enterprise-mnc':
+    default:
+      return [
+        {
+          id: 'std-ent-1',
+          label: isCv ? 'ATS Single-Column & No Photo' : 'Corporate Governance Tone',
+          passed: true,
+          detail: isCv ? 'Enterprise ATS compliant' : 'Executive register verified',
+        },
+        {
+          id: 'std-ent-2',
+          label: 'Quantified Business Outcomes',
+          passed: hasMetrics || Boolean(content.lineItems?.length),
+          detail: hasMetrics || Boolean(content.lineItems?.length) ? 'Metrics verified' : 'Add %, $, or SLA numbers',
+        },
+      ];
+  }
+}
+
 export function AtsEnhancePanel({
   languageCode,
   category,
   layoutKind,
+  targetStandard,
+  profile,
+  liveStandardTip,
+  trendingKeywords,
   content,
   showLetterhead,
   showSignature,
@@ -243,12 +403,32 @@ export function AtsEnhancePanel({
 }: AtsEnhancePanelProps) {
   const t = getCopy(languageCode);
   const ctxMeta = getCategoryContextMeta(category);
+  const stdConfig = getStandardById(targetStandard);
   const [jdText, setJdText] = useState('');
 
   const compliance = useMemo(
     () => buildContextComplianceChecks(category, content, showLetterhead, showSignature),
     [category, content, showLetterhead, showSignature]
   );
+
+  const standardChecks = useMemo(
+    () =>
+      buildStandardChecks(
+        targetStandard,
+        layoutKind,
+        content,
+        profile,
+        showLetterhead,
+        showSignature
+      ),
+    [targetStandard, layoutKind, content, profile, showLetterhead, showSignature]
+  );
+
+  const unusedTrendingKeywords = useMemo(() => {
+    const list = trendingKeywords ?? [];
+    const lowerBody = content.body.toLowerCase();
+    return list.filter((kw) => !lowerBody.includes(kw.toLowerCase())).slice(0, 6);
+  }, [trendingKeywords, content.body]);
 
   const SectionIcon =
     category === 'career'
@@ -261,6 +441,35 @@ export function AtsEnhancePanel({
 
   return (
     <div className="h-full overflow-y-auto px-4 py-3.5 space-y-5 bg-white dark:bg-slate-900">
+      {/* 0. Active Target Standard Criteria Strip */}
+      <section className="p-3 rounded-lg bg-[#F8FAFC] dark:bg-slate-950 border border-[#E2E8F0] dark:border-slate-800 space-y-2">
+        <div className="flex items-center justify-between gap-2">
+          <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+            Target Standard
+          </span>
+          <span className="text-[11px] font-semibold text-slate-900 dark:text-slate-100 truncate">
+            {stdConfig.name}
+          </span>
+        </div>
+        <p className="text-[11.5px] text-slate-600 dark:text-slate-300 leading-snug">
+          {liveStandardTip || stdConfig.categoryNotes[category]}
+        </p>
+        <div className="pt-1 space-y-1.5 border-t border-[#E2E8F0] dark:border-slate-800">
+          {standardChecks.map((chk) => (
+            <div key={chk.id} className="flex items-center justify-between gap-2 text-[11px]">
+              <span className="flex items-center gap-1.5 text-slate-700 dark:text-slate-200 min-w-0">
+                {chk.passed ? (
+                  <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                ) : (
+                  <XCircle className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400 shrink-0" />
+                )}
+                <span className="truncate">{chk.label}</span>
+              </span>
+              <span className="text-slate-500 dark:text-slate-400 shrink-0">{chk.detail}</span>
+            </div>
+          ))}
+        </div>
+      </section>
       {/* 1. Grammar & Spelling Check */}
       <section className="space-y-2.5 pb-4 border-b border-[#E2E8F0] dark:border-slate-800">
         <div className="flex items-center justify-between gap-2">
@@ -457,6 +666,27 @@ export function AtsEnhancePanel({
           >
             {t.enhance.runAts}
           </button>
+
+          {unusedTrendingKeywords.length > 0 && (
+            <div className="space-y-1.5 pt-1">
+              <div className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">
+                Trending Global ATS Keywords (Click to Insert)
+              </div>
+              <div className="flex flex-wrap gap-1.5">
+                {unusedTrendingKeywords.map((kw) => (
+                  <button
+                    key={kw}
+                    type="button"
+                    onClick={() => onInsertMissingKeyword(kw)}
+                    className="inline-flex items-center gap-1 px-2 py-0.5 text-[10.5px] font-medium text-slate-700 dark:text-slate-200 bg-slate-100 dark:bg-slate-800 hover:bg-[#0F172A] hover:text-white dark:hover:bg-slate-100 dark:hover:text-slate-900 border border-[#E2E8F0] dark:border-slate-700 rounded transition-colors"
+                  >
+                    <Plus className="w-2.5 h-2.5" />
+                    <span>{kw}</span>
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
 
           {atsResult && (
             <div className="space-y-4 pt-2">

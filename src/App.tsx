@@ -12,13 +12,24 @@ import {
   saveMasterProfile,
 } from './lib/db';
 import { getCopy } from './lib/i18n';
-import { exportAsWordDoc, triggerAtsPrintPdf } from './lib/exportEngine';
+import {
+  buildAtsPlainText,
+  exportAsWordDoc,
+  triggerAtsPrintPdf,
+} from './lib/exportEngine';
 import { getLanguageOption, isRtlLanguage } from './lib/languages';
+import { computeDocumentHash } from './lib/qrGenerator';
 import {
   getStandardById,
   getStandardGuidanceForDocument,
 } from './lib/standards';
-import { APP_VERSION, runLiveCloudSync } from './services/liveSync';
+import {
+  convertCurrencyAmount,
+  FALLBACK_EXCHANGE_RATES,
+  getRegionalFiscalDefaults,
+  loadCachedLivePulse,
+  runLivePulseSync,
+} from './services/livePulse';
 import {
   analyzeAtsMatch,
   isOnline as checkBrowserOnline,
@@ -43,6 +54,7 @@ import { SettingsModal } from './components/SettingsModal';
 import { CommandPalette } from './components/CommandPalette';
 import { AboutModal } from './components/AboutModal';
 import { QuickSignatureModal } from './components/QuickSignatureModal';
+import { VersionHistoryModal } from './components/VersionHistoryModal';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import type {
   AppSettings,
@@ -104,14 +116,7 @@ export default function App() {
   const [settings, setSettings] = useState<AppSettings>(DEFAULT_SETTINGS);
   const [drafts, setDrafts] = useState<SavedDraft[]>([]);
   const [onlineStatus, setOnlineStatus] = useState<boolean>(() => checkBrowserOnline());
-  const [liveSync, setLiveSync] = useState<LiveSyncStatus>({
-    state: 'idle',
-    lastSyncedAt: null,
-    currentVersion: APP_VERSION,
-    latestVersion: APP_VERSION,
-    updateAvailable: false,
-    standardTips: {},
-  });
+  const [liveSync, setLiveSync] = useState<LiveSyncStatus>(() => loadCachedLivePulse());
 
   // 5-Zone Desktop Shell State
   const [sidebarOpen, setSidebarOpen] = useState(true);
@@ -128,6 +133,7 @@ export default function App() {
   const [commandOpen, setCommandOpen] = useState(false);
   const [emailModalOpen, setEmailModalOpen] = useState(false);
   const [signatureModalOpen, setSignatureModalOpen] = useState(false);
+  const [historyModalOpen, setHistoryModalOpen] = useState(false);
 
   // Active Document Workspace State
   const initialDoc = useMemo(
@@ -146,6 +152,7 @@ export default function App() {
   const [paperStyle, setPaperStyle] = useState<PaperTemplateStyle>(initialDoc.tpl.defaultStyle);
   const [showLetterhead, setShowLetterhead] = useState<boolean>(initialDoc.tpl.supportsLetterhead);
   const [showSignature, setShowSignature] = useState<boolean>(initialDoc.tpl.supportsSignature);
+  const [showVerificationQr, setShowVerificationQr] = useState<boolean>(false);
   const [xrayEnabled, setXrayEnabled] = useState<boolean>(false);
   const [saveStatusText, setSaveStatusText] = useState<string>('Saved locally');
   const [activeStatusLabel, setActiveStatusLabel] = useState<string | null>(null);
@@ -284,16 +291,19 @@ export default function App() {
     }
   }, [settings.theme]);
 
-  // Live Cloud Sync & Auto-Update Check
-  const triggerLiveSync = useCallback(async (manifestUrl: string) => {
-    setLiveSync((prev) => ({ ...prev, state: 'syncing' }));
-    try {
-      const result = await runLiveCloudSync(manifestUrl);
-      setLiveSync(result);
-    } catch {
-      setLiveSync((prev) => ({ ...prev, state: checkBrowserOnline() ? 'synced' : 'offline' }));
-    }
-  }, []);
+  // Real-Time Digital Live Pulse Sync & Auto-Update Check
+  const triggerLiveSync = useCallback(
+    async (manifestUrl: string, includeRemoteManifest = false) => {
+      setLiveSync((prev) => ({ ...prev, state: 'syncing' }));
+      try {
+        const result = await runLivePulseSync(manifestUrl, { includeRemoteManifest });
+        setLiveSync(result);
+      } catch {
+        setLiveSync((prev) => ({ ...prev, state: checkBrowserOnline() ? 'synced' : 'offline' }));
+      }
+    },
+    []
+  );
 
   // Real online/offline connectivity listener
   useEffect(() => {
@@ -423,6 +433,7 @@ export default function App() {
         paperSize,
         showLetterhead,
         showSignature,
+        showVerificationQr: activeTemplate.layoutKind !== 'cv' ? showVerificationQr : false,
         values: { ...formValues },
         lineItems: lineItems.length ? [...lineItems] : undefined,
         content: { ...docContent },
@@ -442,6 +453,7 @@ export default function App() {
     [
       activeDraftId,
       activeTemplate.category,
+      activeTemplate.layoutKind,
       activeTemplate.nameEn,
       activeTemplateId,
       docContent,
@@ -452,6 +464,7 @@ export default function App() {
       paperStyle,
       showLetterhead,
       showSignature,
+      showVerificationQr,
       targetStandard,
     ]
   );
@@ -475,6 +488,7 @@ export default function App() {
     targetStandard,
     showLetterhead,
     showSignature,
+    showVerificationQr,
     settings.autoSave,
     persistCurrentDraft,
   ]);
@@ -525,6 +539,7 @@ export default function App() {
         : false
     );
     setShowSignature(built.tpl.supportsSignature);
+    setShowVerificationQr(false);
     setGrammarIssues(null);
     setEnhancePreview(null);
     setAtsResult(null);
@@ -549,6 +564,29 @@ export default function App() {
     setDocContent(
       activeTemplate.generateOffline(formValues, profile, nextItems, settings.defaultCurrency)
     );
+  };
+
+  const handleChangeFinancialCurrency = (nextCurrency: string) => {
+    if (nextCurrency === settings.defaultCurrency) return;
+    pushUndoSnapshot(false);
+    const rates = liveSync.exchangeRates ?? FALLBACK_EXCHANGE_RATES;
+    const convertedItems = lineItems.map((item) => ({
+      ...item,
+      unitPrice: convertCurrencyAmount(
+        item.unitPrice,
+        settings.defaultCurrency,
+        nextCurrency,
+        rates
+      ),
+    }));
+    const nextSettings: AppSettings = { ...settings, defaultCurrency: nextCurrency };
+    setSettings(nextSettings);
+    saveAppSettings(nextSettings).catch(() => {});
+    setLineItems(convertedItems);
+    setDocContent(
+      activeTemplate.generateOffline(formValues, profile, convertedItems, nextCurrency)
+    );
+    setSaveStatusText(`Currency converted to ${nextCurrency}`);
   };
 
   const handleDirectContentPatch = (patch: Partial<GeneratedDocumentContent>) => {
@@ -798,15 +836,54 @@ export default function App() {
 
   // Export Actions (wired into Zone 1 Top Bar & Command Palette)
   const handleExportWord = useCallback(() => {
+    const verificationHash =
+      activeTemplate.layoutKind !== 'cv' && showVerificationQr
+        ? computeDocumentHash({
+            referenceId:
+              docContent.referenceNo || `FD-${activeTemplate.id.slice(0, 4).toUpperCase()}`,
+            issueDate: docContent.date || new Date().toISOString().slice(0, 10),
+            organization: profile.companyName || 'Apex Demo Corporation',
+            documentTitle: docContent.documentTitle || activeTemplate.nameEn,
+          })
+        : undefined;
+
     exportAsWordDoc(docContent, profile, {
       showLetterhead,
       showSignature,
+      verificationHash,
       style: paperStyle,
       paperSize,
       rtl: isRtl,
       fileName: `${activeTemplate.id}-${docContent.documentTitle}`,
     });
-  }, [activeTemplate.id, docContent, isRtl, paperSize, paperStyle, profile, showLetterhead, showSignature]);
+  }, [
+    activeTemplate.id,
+    activeTemplate.layoutKind,
+    activeTemplate.nameEn,
+    docContent,
+    isRtl,
+    paperSize,
+    paperStyle,
+    profile,
+    showLetterhead,
+    showSignature,
+    showVerificationQr,
+  ]);
+
+  const handleCopyAtsPlainText = useCallback(async () => {
+    const plain = buildAtsPlainText(docContent, profile);
+    try {
+      await navigator.clipboard.writeText(plain);
+    } catch {
+      const el = document.createElement('textarea');
+      el.value = plain;
+      document.body.appendChild(el);
+      el.select();
+      document.execCommand('copy');
+      document.body.removeChild(el);
+    }
+    setSaveStatusText('Copied ATS plain text');
+  }, [docContent, profile]);
 
   const handlePrintPdf = useCallback(() => {
     window.setTimeout(() => triggerAtsPrintPdf(), 60);
@@ -840,6 +917,7 @@ export default function App() {
     setPaperSize(draft.paperSize || settings.paperSize);
     setShowLetterhead(draft.showLetterhead);
     setShowSignature(draft.showSignature);
+    setShowVerificationQr(Boolean(draft.showVerificationQr));
     setGrammarIssues(null);
     setEnhancePreview(null);
     setAtsResult(null);
@@ -888,6 +966,22 @@ export default function App() {
     handleOpenDraft(restored);
   };
 
+  const handleRestoreCurrentDraftVersion = (version: DraftVersion) => {
+    pushUndoSnapshot(false);
+    setFormValues({ ...version.values });
+    setDocContent({ ...version.content });
+    if (version.lineItems) {
+      setLineItems(version.lineItems.map((i) => ({ ...i })));
+    }
+    setSaveStatusText(`Restored · ${version.note}`);
+  };
+
+  const currentDraftVersions = useMemo(
+    () => drafts.find((d) => d.id === activeDraftId)?.versions ?? [],
+    [drafts, activeDraftId]
+  );
+
+  const supportsVerificationQr = activeTemplate.layoutKind !== 'cv';
   const isStudio = activeSection === 'studio';
   const inspectorLabels =
     settings.languageCode === 'bn'
@@ -929,12 +1023,20 @@ export default function App() {
           onToggleLetterhead={() => setShowLetterhead((v) => !v)}
           showSignature={showSignature}
           onToggleSignature={() => setShowSignature((v) => !v)}
+          supportsVerificationQr={supportsVerificationQr}
+          showVerificationQr={showVerificationQr}
+          onToggleVerificationQr={() => setShowVerificationQr((v) => !v)}
+          versionCount={currentDraftVersions.length}
+          onOpenHistory={() => setHistoryModalOpen(true)}
           onSaveSnapshot={() => {
             persistCurrentDraft('Manual Snapshot').catch(() => {});
           }}
           isBusy={isGenerating || isCheckingGrammar || isEnhancing || isChatBusy}
           onPrintPdf={handlePrintPdf}
           onExportWord={handleExportWord}
+          onCopyAtsPlainText={() => {
+            handleCopyAtsPlainText().catch(() => {});
+          }}
           onOpenEmailModal={() => setEmailModalOpen(true)}
           showStudioControls={isStudio}
         />
@@ -1000,6 +1102,7 @@ export default function App() {
                 rtl={isRtl}
                 showLetterhead={showLetterhead}
                 showSignature={showSignature}
+                showVerificationQr={supportsVerificationQr && showVerificationQr}
                 xrayEnabled={xrayEnabled}
                 onToggleXray={() => setXrayEnabled((v) => !v)}
                 languageCode={settings.languageCode}
@@ -1053,12 +1156,16 @@ export default function App() {
                       lineItems={lineItems}
                       content={docContent}
                       languageCode={settings.languageCode}
+                      targetStandard={targetStandard}
                       standardGuidance={contextGuidance}
                       voiceLocale={settings.voiceLocale}
                       onChangeVoiceLocale={(loc) =>
                         handleUpdateSettings({ ...settings, voiceLocale: loc }).catch(() => {})
                       }
                       currency={settings.defaultCurrency}
+                      exchangeRates={liveSync.exchangeRates ?? FALLBACK_EXCHANGE_RATES}
+                      ratesSource={liveSync.ratesSource ?? 'cached'}
+                      onChangeCurrency={handleChangeFinancialCurrency}
                       isGenerating={isGenerating}
                       voiceState={voice}
                       onFieldChange={handleFieldChange}
@@ -1089,6 +1196,10 @@ export default function App() {
                       languageCode={settings.languageCode}
                       category={activeTemplate.category}
                       layoutKind={activeTemplate.layoutKind}
+                      targetStandard={targetStandard}
+                      profile={profile}
+                      liveStandardTip={liveSync.standardTips[targetStandard]}
+                      trendingKeywords={liveSync.trendingKeywords}
                       content={docContent}
                       showLetterhead={showLetterhead}
                       showSignature={showSignature}
@@ -1122,16 +1233,21 @@ export default function App() {
         <BottomStatusBar
           isOnline={onlineStatus}
           liveSync={liveSync}
+          onRefreshLiveSync={() => {
+            triggerLiveSync(settings.manifestUrl, true).catch(() => {});
+          }}
           activeStatusLabel={activeStatusLabel}
           saveStatusText={saveStatusText}
           languageCode={settings.languageCode}
           customLanguageName={settings.customLanguageName}
           onChangeLanguage={(code) => {
             const langOpt = getLanguageOption(code, settings.customLanguageName);
+            const regional = getRegionalFiscalDefaults(code, targetStandard);
             handleUpdateSettings({
               ...settings,
               languageCode: code,
               voiceLocale: langOpt.voiceLocale,
+              paperSize: regional.paperSize,
             }).catch(() => {});
           }}
           onChangeCustomLanguageName={(name) =>
@@ -1212,6 +1328,18 @@ export default function App() {
         onClose={() => setSettingsOpen(false)}
       />
 
+      {/* Version History Timeline Modal */}
+      <VersionHistoryModal
+        open={historyModalOpen}
+        documentTitle={docContent.documentTitle}
+        versions={currentDraftVersions}
+        onClose={() => setHistoryModalOpen(false)}
+        onRestoreVersion={handleRestoreCurrentDraftVersion}
+        onCreateSnapshot={() => {
+          persistCurrentDraft('Manual Snapshot').catch(() => {});
+        }}
+      />
+
       {/* Understated About FolioDesk Modal */}
       <AboutModal
         open={aboutOpen}
@@ -1219,7 +1347,7 @@ export default function App() {
         isOnline={onlineStatus}
         liveSync={liveSync}
         onCheckUpdates={() => {
-          triggerLiveSync(settings.manifestUrl).catch(() => {});
+          triggerLiveSync(settings.manifestUrl, true).catch(() => {});
         }}
       />
     </div>

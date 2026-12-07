@@ -1,11 +1,14 @@
-import { Globe2, Loader2, Minus, Plus } from 'lucide-react';
+import { useEffect, useState } from 'react';
+import { Globe2, Loader2, Minus, Plus, RefreshCw } from 'lucide-react';
 import { getCopy } from '../lib/i18n';
 import { formatLanguageOptionLabel, WORLD_LANGUAGES } from '../lib/languages';
+import { formatRelativeSyncTime } from '../services/livePulse';
 import type { LiveSyncStatus, PaperSize } from '../types/document';
 
 interface BottomStatusBarProps {
   isOnline: boolean;
   liveSync: LiveSyncStatus;
+  onRefreshLiveSync: () => void;
   activeStatusLabel: string | null;
   saveStatusText: string;
   languageCode: string;
@@ -26,6 +29,7 @@ interface BottomStatusBarProps {
 export function BottomStatusBar({
   isOnline,
   liveSync,
+  onRefreshLiveSync,
   activeStatusLabel,
   saveStatusText,
   languageCode,
@@ -44,40 +48,63 @@ export function BottomStatusBar({
 }: BottomStatusBarProps) {
   const t = getCopy(languageCode);
   const zoomPct = Math.round(zoom * 100);
+  const [, setTimeTick] = useState(0);
+
+  useEffect(() => {
+    const id = window.setInterval(() => setTimeTick((n) => n + 1), 30000);
+    return () => window.clearInterval(id);
+  }, []);
+
+  const syncTimeLabel = formatRelativeSyncTime(liveSync.lastSyncedAt);
 
   return (
     <footer className="no-print h-7 px-3 bg-[#F8FAFC] dark:bg-slate-950 border-t border-[#E2E8F0] dark:border-slate-800 flex items-center justify-between gap-3 text-[11px] text-slate-600 dark:text-slate-400 tabular-nums select-none shrink-0 z-30">
-      {/* Left: Live Sync Indicator + Global Language Picker + Subtle Credit */}
+      {/* Left: Interactive Live Sync Indicator + Global Language Picker + Subtle Credit */}
       <div className="flex items-center gap-2.5 min-w-0">
-        <div className="inline-flex items-center gap-1.5 shrink-0">
-          {activeStatusLabel ? (
-            <>
-              <Loader2 className="w-3 h-3 animate-spin text-slate-700 dark:text-slate-300" />
-              <span className="font-medium text-slate-800 dark:text-slate-200">
-                {activeStatusLabel}
-              </span>
-            </>
-          ) : (
-            <>
-              <span
-                className={`w-1.5 h-1.5 rounded-full shrink-0 ${
-                  isOnline
-                    ? liveSync.state === 'syncing'
-                      ? 'bg-sky-500'
-                      : 'bg-emerald-600'
-                    : 'bg-amber-500'
+        {activeStatusLabel ? (
+          <div className="inline-flex items-center gap-1.5 shrink-0">
+            <Loader2 className="w-3 h-3 animate-spin text-slate-700 dark:text-slate-300" />
+            <span className="font-medium text-slate-800 dark:text-slate-200">
+              {activeStatusLabel}
+            </span>
+          </div>
+        ) : (
+          <button
+            type="button"
+            onClick={onRefreshLiveSync}
+            disabled={!isOnline || liveSync.state === 'syncing'}
+            title={
+              isOnline
+                ? `Live Sync · ${syncTimeLabel} — Click to refresh standards & global exchange rates`
+                : 'Offline mode · Using local cached standards'
+            }
+            className="group inline-flex items-center gap-1.5 shrink-0 px-1 -mx-1 py-0.5 rounded hover:bg-slate-200/70 dark:hover:bg-slate-800/80 disabled:opacity-75 transition-colors"
+          >
+            <span
+              className={`w-1.5 h-1.5 rounded-full shrink-0 ${
+                isOnline
+                  ? liveSync.state === 'syncing'
+                    ? 'bg-sky-500'
+                    : 'bg-emerald-600'
+                  : 'bg-amber-500'
+              }`}
+            />
+            <span className="font-medium text-slate-700 dark:text-slate-300 whitespace-nowrap">
+              {!isOnline
+                ? 'Offline · Local Cache'
+                : liveSync.state === 'syncing'
+                ? t.status.syncing
+                : 'Live Sync Active'}
+            </span>
+            {isOnline && (
+              <RefreshCw
+                className={`w-2.5 h-2.5 text-slate-400 group-hover:text-slate-700 dark:group-hover:text-slate-200 transition-colors ${
+                  liveSync.state === 'syncing' ? 'animate-spin opacity-100' : 'opacity-65'
                 }`}
               />
-              <span className="font-medium text-slate-700 dark:text-slate-300 whitespace-nowrap">
-                {!isOnline
-                  ? 'Offline'
-                  : liveSync.state === 'syncing'
-                  ? t.status.syncing
-                  : 'Live Sync Active'}
-              </span>
-            </>
-          )}
-        </div>
+            )}
+          </button>
+        )}
 
         <span aria-hidden="true" className="text-slate-300 dark:text-slate-700">
           |

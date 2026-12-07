@@ -10,7 +10,7 @@ import {
   X,
 } from 'lucide-react';
 import type { LiveSyncStatus } from '../types/document';
-import { APP_VERSION } from '../services/liveSync';
+import { APP_VERSION, formatRelativeSyncTime } from '../services/livePulse';
 
 interface AboutModalProps {
   open: boolean;
@@ -29,9 +29,8 @@ export const AboutModal: React.FC<AboutModalProps> = ({
 }) => {
   if (!open) return null;
 
-  const syncedLabel = liveSync.lastSyncedAt
-    ? new Date(liveSync.lastSyncedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
-    : null;
+  const syncedRelative = formatRelativeSyncTime(liveSync.lastSyncedAt);
+  const ratesLive = liveSync.ratesSource === 'live';
 
   return (
     <div
@@ -89,12 +88,12 @@ export const AboutModal: React.FC<AboutModalProps> = ({
                 )}
                 <span>
                   {!isOnline
-                    ? 'Offline Mode'
+                    ? 'Offline Mode · Cached Standards'
                     : liveSync.state === 'syncing'
-                    ? 'Checking for latest standards & release...'
+                    ? 'Syncing live standards & exchange rates...'
                     : liveSync.updateAvailable
                     ? `Update v${liveSync.latestVersion} available`
-                    : 'Up to date · Live Sync Active'}
+                    : `Live Sync · ${syncedRelative}`}
                 </span>
               </div>
               <button
@@ -106,15 +105,14 @@ export const AboutModal: React.FC<AboutModalProps> = ({
                 <RefreshCw
                   className={`w-3 h-3 ${liveSync.state === 'syncing' ? 'animate-spin' : ''}`}
                 />
-                Check Updates
+                Refresh Sync
               </button>
             </div>
 
-            {syncedLabel && isOnline && (
-              <p className="text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">
-                Last verified at {syncedLabel} · Installed build v{liveSync.currentVersion}
-              </p>
-            )}
+            <p className="text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">
+              Build v{liveSync.currentVersion} · FX Rates:{' '}
+              {ratesLive ? 'Live Global Rates' : 'Local Cached Rates'} · Desktop Updater Ready
+            </p>
 
             {liveSync.updateAvailable && liveSync.releaseNotes && (
               <div className="text-[11px] text-slate-700 dark:text-slate-300 bg-slate-50 dark:bg-slate-800/70 rounded-lg p-2.5 border border-slate-200 dark:border-slate-700">
@@ -128,10 +126,11 @@ export const AboutModal: React.FC<AboutModalProps> = ({
             <div className="rounded-lg border border-slate-200 dark:border-slate-800 p-3">
               <div className="flex items-center gap-1.5 text-xs font-semibold text-slate-800 dark:text-slate-200">
                 <ShieldCheck className="w-3.5 h-3.5 text-slate-600 dark:text-slate-400" />
-                Local-First Privacy
+                Zero-Risk Local Privacy
               </div>
               <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-1">
-                Master Profile Vault, signatures, and draft versions remain stored locally in IndexedDB.
+                Master Profile Vault, signatures, verification hashes, and draft history remain
+                strictly local in IndexedDB.
               </p>
             </div>
             <div className="rounded-lg border border-slate-200 dark:border-slate-800 p-3">
@@ -140,13 +139,21 @@ export const AboutModal: React.FC<AboutModalProps> = ({
                 Global Standards
               </div>
               <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-1">
-                Supports A4 &amp; US Letter, 12+ world languages with RTL layout, and 6 hiring protocols.
+                Supports A4 &amp; US Letter, 12+ world languages with RTL layout, live FX rates, and
+                6 international protocols.
               </p>
             </div>
           </div>
 
+          {/* Privacy, License & Legal Notice */}
+          <div className="rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50/60 dark:bg-slate-950/60 px-3.5 py-2.5 text-[11px] text-slate-600 dark:text-slate-300 leading-relaxed">
+            100% Local Data Privacy · MIT Open-Source License · Built by ARIFUZZAMAN. Generated
+            documents are provided as drafting assistance; users should verify details prior to
+            official submission.
+          </div>
+
           {/* Shortcuts */}
-          <div className="rounded-lg border border-slate-200 dark:border-slate-800 px-3.5 py-2.5 flex items-center justify-between text-[11px] text-slate-600 dark:text-slate-300">
+          <div className="rounded-lg border border-slate-200 dark:border-slate-800 px-3.5 py-2 flex items-center justify-between text-[11px] text-slate-600 dark:text-slate-300">
             <span className="inline-flex items-center gap-1.5 font-medium">
               <Keyboard className="w-3.5 h-3.5 text-slate-500" />
               Command Palette

@@ -608,9 +608,9 @@ We look forward to welcoming you to ${p.companyName}.`,
       recipientName: v.employeeId
         ? `${cleanSalutationName(v.employeeName || '[Employee Name]', '[Employee Name]')} (ID: ${v.employeeId})`
         : v.employeeName || '[Employee Name]',
-      subjectLine: `Appointment as ${v.designation || '[Designation]'} (ID: ${v.employeeId || 'TBD'})`,
+      subjectLine: `Appointment as ${v.designation || '[Designation]'}`,
       salutation: `Dear ${cleanSalutationName(v.employeeName || '', 'Employee')},`,
-      body: `Following your acceptance of our employment offer, ${p.companyName} formally appoints you to the position of ${v.designation || '[Designation]'} (Employee ID: ${v.employeeId || 'Pending'}), effective ${formatReadableDate(v.joiningDate)}.
+      body: `Following your acceptance of our employment offer, ${p.companyName} formally appoints you to the position of ${v.designation || '[Designation]'}, effective ${formatReadableDate(v.joiningDate)}.
 
 1. COMPENSATION & BENEFITS
 Your remuneration package is set at ${v.salaryTerms || '[Salary Terms]'}. Statutory tax withholdings shall be administered in compliance with applicable labor and tax laws.
@@ -627,9 +627,9 @@ Please sign and return the duplicate copy of this Appointment Letter to Human Re
 We wish you a productive career with ${p.companyName}.`,
       closing: 'For and on behalf of ' + p.companyName + ',',
       suggestedSubjects: [
-        `Formal Appointment Letter — ${v.employeeName || 'Employee'} (${v.designation || 'Role'})`,
+        `Formal Appointment Letter — ${cleanSalutationName(v.employeeName || 'Employee', 'Employee')} (${v.designation || 'Role'})`,
         `Onboarding Appointment Documentation — ${p.companyName}`,
-        `HR Appointment Confirmation — ID ${v.employeeId || 'New'}`,
+        `HR Appointment Confirmation — ${cleanSalutationName(v.employeeName || 'New Hire', 'New Hire')}`,
       ],
     }),
   },
@@ -765,21 +765,23 @@ We wish ${v.employeeName || 'them'} continued success in all future endeavors.`,
       senderName: p.signerName || p.fullName,
       senderTitle: p.signerTitle || 'Human Resources',
       senderContact: companyContactStrip(p),
-      recipientName: v.employeeName || '[Employee Name]',
-      subjectLine: `Relieving Confirmation — ${v.designation || '[Designation]'} (${v.employeeId || 'ID'})`,
-      salutation: `Dear ${v.employeeName || 'Employee'},`,
+      recipientName: v.employeeId
+        ? `${cleanSalutationName(v.employeeName || '[Employee Name]', '[Employee Name]')} (ID: ${v.employeeId})`
+        : v.employeeName || '[Employee Name]',
+      subjectLine: `Relieving Confirmation — ${v.designation || '[Designation]'}`,
+      salutation: `Dear ${cleanSalutationName(v.employeeName || '', 'Employee')},`,
       body: `With reference to your resignation dated ${formatReadableDate(v.resignationDate)}, we confirm that management has accepted your resignation.
 
-You are formally relieved from your duties and responsibilities as ${v.designation || '[Designation]'} (Employee ID: ${v.employeeId || 'N/A'}) at ${p.companyName}, effective close of business on ${formatReadableDate(v.relievingDate)}.
+You are formally relieved from your duties and responsibilities as ${v.designation || '[Designation]'} at ${p.companyName}, effective close of business on ${formatReadableDate(v.relievingDate)}.
 
 We acknowledge receipt of all company equipment, credentials, and handover records in good order. Your final settlement and accrued dues are being processed according to company exit policy.
 
 Thank you for your contributions during your tenure, and we wish you every success ahead.`,
       closing: 'Sincerely,',
       suggestedSubjects: [
-        `Relieving Letter — ${v.employeeName || 'Employee'}`,
+        `Relieving Letter — ${cleanSalutationName(v.employeeName || 'Employee', 'Employee')}`,
         `Exit Clearance & Relieving Confirmation — ${p.companyName}`,
-        `Official Relieving Document (${v.employeeId || 'HR'})`,
+        `Official Relieving Document — ${cleanSalutationName(v.employeeName || 'Employee', 'Employee')}`,
       ],
     }),
   },
@@ -939,7 +941,7 @@ EXPECTATION GOING FORWARD
 Immediate and sustained compliance with company policy is required. A copy of this notice and your written response will be retained in your official personnel record.`,
       closing: 'Issued by Human Resources,',
       suggestedSubjects: [
-        `Confidential: ${v.noticeType || 'Show Cause Notice'} — ${v.employeeName || 'Employee'}`,
+        `Confidential: ${v.noticeType || 'Show Cause Notice'} — ${cleanSalutationName(v.employeeName || 'Employee', 'Employee')}`,
         `HR Policy Notice — Response Due ${formatReadableDate(v.responseDeadline)}`,
         `Official HR Memorandum — Ref HR/DISC/${new Date().getFullYear()}`,
       ],

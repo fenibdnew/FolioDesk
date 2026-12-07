@@ -19,6 +19,7 @@ import {
   formatMoney,
 } from '../lib/exportEngine';
 import { getCopy } from '../lib/i18n';
+import { generateVerificationQrMatrix } from '../lib/qrGenerator';
 import { getCategoryContextMeta, getStandardById } from '../lib/standards';
 import { STRONG_XRAY_VERBS, WEAK_XRAY_PHRASES } from '../services/silentEngine';
 import type {
@@ -42,6 +43,7 @@ interface A4PreviewPanelProps {
   rtl: boolean;
   showLetterhead: boolean;
   showSignature: boolean;
+  showVerificationQr: boolean;
   xrayEnabled: boolean;
   onToggleXray: () => void;
   languageCode: string;
@@ -187,6 +189,7 @@ export function A4PreviewPanel({
   rtl,
   showLetterhead,
   showSignature,
+  showVerificationQr,
   xrayEnabled,
   onToggleXray,
   languageCode,
@@ -248,6 +251,7 @@ export function A4PreviewPanel({
     style,
     showLetterhead,
     showSignature,
+    showVerificationQr,
     content.body,
     content.lineItems,
     onReportStageMetrics,
@@ -350,6 +354,26 @@ export function A4PreviewPanel({
     (!isCv && stdConfig.enforceReferenceCode
       ? `FD-${template.id.slice(0, 3).toUpperCase()}-${new Date().getFullYear()}`
       : '');
+
+  const verificationQr = useMemo(() => {
+    if (isCv || !showVerificationQr) return null;
+    return generateVerificationQrMatrix({
+      referenceId: effectiveRefNo || `FD-${template.id.slice(0, 4).toUpperCase()}`,
+      issueDate: effectiveHeaderDate || content.date || new Date().toISOString().slice(0, 10),
+      organization: profile.companyName || 'Apex Demo Corporation',
+      documentTitle: content.documentTitle || template.nameEn,
+    });
+  }, [
+    content.date,
+    content.documentTitle,
+    effectiveHeaderDate,
+    effectiveRefNo,
+    isCv,
+    profile.companyName,
+    showVerificationQr,
+    template.id,
+    template.nameEn,
+  ]);
 
   const subtotal = (content.lineItems ?? []).reduce(
     (sum, item) => sum + item.quantity * item.unitPrice,
@@ -1063,54 +1087,108 @@ export function A4PreviewPanel({
               )}
             </div>
 
-            {/* Closing & Interactive Digital Signature Block */}
-            {(content.closing || showSignature) && (
-              <footer className="print-avoid-break pt-8 mt-6">
-                {content.closing && (
-                  <p className="text-[10.5pt] text-slate-800 mb-3">{content.closing}</p>
-                )}
+            {/* Closing, Interactive Digital Signature & Pure-SVG Verification QR Footer */}
+            {(content.closing || showSignature || verificationQr) && (
+              <footer className="print-avoid-break pt-8 mt-6 flex items-end justify-between gap-6">
+                <div className="min-w-0 flex-1">
+                  {(content.closing || showSignature) && (
+                    <>
+                      {content.closing && (
+                        <p className="text-[10.5pt] text-slate-800 mb-3">{content.closing}</p>
+                      )}
 
-                {showSignature && (
-                  <div
-                    role="button"
-                    tabIndex={0}
-                    onClick={onOpenSignatureModal}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter' || e.key === ' ') {
-                        e.preventDefault();
-                        onOpenSignatureModal();
-                      }
-                    }}
-                    title="Click to draw or upload your digital signature"
-                    className="group relative inline-block mb-2 rounded-md border border-transparent hover:border-dashed hover:border-slate-300 hover:bg-slate-50/70 px-1.5 py-1 -mx-1.5 cursor-pointer transition-colors"
-                  >
-                    {profile.signatureDataUrl &&
-                    profile.signatureDataUrl.startsWith('data:image/') ? (
-                      <div className="pb-1 border-b border-slate-300 min-w-[180px]">
-                        <img
-                          src={profile.signatureDataUrl}
-                          alt="Authorized Signature"
-                          className="h-12 w-auto max-w-[200px] object-contain"
-                        />
+                      {showSignature && (
+                        <div
+                          role="button"
+                          tabIndex={0}
+                          onClick={onOpenSignatureModal}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter' || e.key === ' ') {
+                              e.preventDefault();
+                              onOpenSignatureModal();
+                            }
+                          }}
+                          title="Click to draw or upload your digital signature"
+                          className="group relative inline-block mb-2 rounded-md border border-transparent hover:border-dashed hover:border-slate-300 hover:bg-slate-50/70 px-1.5 py-1 -mx-1.5 cursor-pointer transition-colors"
+                        >
+                          {profile.signatureDataUrl &&
+                          profile.signatureDataUrl.startsWith('data:image/') ? (
+                            <div className="pb-1 border-b border-slate-300 min-w-[180px]">
+                              <img
+                                src={profile.signatureDataUrl}
+                                alt="Authorized Signature"
+                                className="h-12 w-auto max-w-[200px] object-contain"
+                              />
+                            </div>
+                          ) : (
+                            <div className="pb-1 border-b border-slate-300 min-w-[190px]">
+                              <DemoVectorSignature />
+                            </div>
+                          )}
+                          <span className="no-print opacity-0 group-hover:opacity-100 transition-opacity absolute -top-2.5 right-1 px-1.5 py-0.5 rounded bg-slate-900 text-white text-[8.5pt] font-sans inline-flex items-center gap-1 shadow-xs">
+                            <PenTool className="w-2.5 h-2.5" />
+                            <span>Sign</span>
+                          </span>
+                        </div>
+                      )}
+
+                      <div className="text-[10.5pt] font-bold text-slate-950">
+                        {content.senderName}
                       </div>
-                    ) : (
-                      <div className="pb-1 border-b border-slate-300 min-w-[190px]">
-                        <DemoVectorSignature />
+                      {content.senderTitle && (
+                        <div className="text-[9.5pt] text-slate-600">{content.senderTitle}</div>
+                      )}
+                      {showLetterhead && (
+                        <div className="text-[8.5pt] text-slate-500 mt-0.5">
+                          {profile.companyName}
+                        </div>
+                      )}
+                    </>
+                  )}
+                </div>
+
+                {/* Pure-SVG Deterministic Verification QR & Document Hash (Zero External Links) */}
+                {verificationQr && (
+                  <div className="shrink-0 flex items-center gap-2.5 p-2 rounded border border-slate-200 bg-slate-50/60">
+                    <svg
+                      viewBox={`0 0 ${verificationQr.size} ${verificationQr.size}`}
+                      width="58"
+                      height="58"
+                      shapeRendering="crispEdges"
+                      aria-label={`Document Verification QR ${verificationQr.hash}`}
+                      className="bg-white p-1 border border-slate-200 shrink-0"
+                    >
+                      {verificationQr.modules.map((row, rIdx) =>
+                        row.map((filled, cIdx) =>
+                          filled ? (
+                            <rect
+                              key={`${rIdx}-${cIdx}`}
+                              x={cIdx}
+                              y={rIdx}
+                              width={1}
+                              height={1}
+                              fill="#0F172A"
+                            />
+                          ) : null
+                        )
+                      )}
+                    </svg>
+                    <div className="text-[7.3pt] leading-[1.38] text-slate-600 font-mono tabular-nums max-w-[152px]">
+                      <div className="font-sans font-bold uppercase tracking-wider text-[6.8pt] text-slate-800 mb-0.5">
+                        Document Verification
                       </div>
-                    )}
-                    <span className="no-print opacity-0 group-hover:opacity-100 transition-opacity absolute -top-2.5 right-1 px-1.5 py-0.5 rounded bg-slate-900 text-white text-[8.5pt] font-sans inline-flex items-center gap-1 shadow-xs">
-                      <PenTool className="w-2.5 h-2.5" />
-                      <span>Sign</span>
-                    </span>
+                      <div className="truncate">
+                        Ref: {effectiveRefNo || template.id.slice(0, 6).toUpperCase()}
+                      </div>
+                      <div className="truncate">
+                        Date: {effectiveHeaderDate || content.date || 'Issued'}
+                      </div>
+                      <div className="truncate">Org: {profile.companyName}</div>
+                      <div className="font-semibold text-slate-900 mt-0.5">
+                        {verificationQr.hash}
+                      </div>
+                    </div>
                   </div>
-                )}
-
-                <div className="text-[10.5pt] font-bold text-slate-950">{content.senderName}</div>
-                {content.senderTitle && (
-                  <div className="text-[9.5pt] text-slate-600">{content.senderTitle}</div>
-                )}
-                {showLetterhead && (
-                  <div className="text-[8.5pt] text-slate-500 mt-0.5">{profile.companyName}</div>
                 )}
               </footer>
             )}

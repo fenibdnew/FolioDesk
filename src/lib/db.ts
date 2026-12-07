@@ -1,5 +1,5 @@
 import type { AppSettings, MasterProfile, SavedDraft } from '../types/document';
-import { DEFAULT_MANIFEST_URL } from '../services/liveSync';
+import { DEFAULT_LIVE_MANIFEST_URL } from '../services/livePulse';
 
 const DB_NAME = 'foliodesk_vault_v2';
 const DB_VERSION = 1;
@@ -10,7 +10,7 @@ export const DEFAULT_PROFILE: MasterProfile = {
   professionalTitle: 'Senior Operations & Systems Manager',
   phone: '+1 (555) 014-8920',
   email: 'alex.mercer@apex-demo.example',
-  address: '100 Market Street, Suite 400 (Demo Address)',
+  address: '100 Market Street, Demo City',
   linkedin: 'linkedin.com/in/alex-mercer-demo',
   portfolio: 'alexmercer-demo.example',
   nationality: 'International (Demo)',
@@ -61,7 +61,7 @@ export const DEFAULT_PROFILE: MasterProfile = {
   ],
   companyName: 'Apex Demo Corporation',
   companyTagline: 'Enterprise Operations, Digital Workflows & Advisory (Demo)',
-  companyAddress: '100 Market Street, Suite 400 (Demo Address)',
+  companyAddress: '100 Market Street, Demo City',
   companyEmail: 'contact@apex-demo.example',
   companyPhone: '+1 (555) 019-4400',
   companyWebsite: 'www.apex-demo.example',
@@ -84,7 +84,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   defaultCurrency: 'USD $',
   autoSave: true,
   autoLiveSync: true,
-  manifestUrl: DEFAULT_MANIFEST_URL,
+  manifestUrl: DEFAULT_LIVE_MANIFEST_URL,
 };
 
 function openDatabase(): Promise<IDBDatabase> {
@@ -162,10 +162,11 @@ export async function getAppSettings(): Promise<AppSettings> {
     if (existing) {
       const merged: AppSettings = { ...DEFAULT_SETTINGS, ...existing, id: 'app-settings' };
       if (
+        !merged.manifestUrl ||
         merged.manifestUrl ===
-        'https://raw.githubusercontent.com/foliodesk-release/manifest/main/latest.json'
+          'https://raw.githubusercontent.com/foliodesk-release/manifest/main/latest.json'
       ) {
-        merged.manifestUrl = '';
+        merged.manifestUrl = DEFAULT_LIVE_MANIFEST_URL;
       }
       return merged;
     }

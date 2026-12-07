@@ -1,0 +1,58 @@
+{
+  "version": "1.0.0",
+  "latestVersion": "1.0.0",
+  "updatedAt": "2026-12-07T00:00:00Z",
+  "releaseNotes": "Initial FolioDesk Free Global Edition with 5-zone native Windows desktop studio, 6 international target standards, live exchange rates, pure-SVG verification QR, and local-first IndexedDB vault.",
+  "standardTips": {
+    "enterprise-mnc": "ATS-strict single column, no headshot, clear role headers, and quantified outcomes (%, $, SLA).",
+    "startup-sme": "Concise 1-page focus with prominent LinkedIn/Portfolio links and measurable product or growth ownership.",
+    "gov-ngo": "Formal public-sector and UN/NGO compliance with reference codes, nationality/languages, and referee declaration.",
+    "europe-uk": "UK & EU equality-compliant formatting without photo or date of birth, with CEFR language proficiency levels.",
+    "mea-asia": "Regional corporate conventions including optional headshot slot, nationality/visa authorization, and formal letterhead.",
+    "official-protocol": "Embassy and B2B protocol framing with corporate letterhead, official reference codes, and enclosure verification."
+  },
+  "trendingKeywords": [
+    "Cross-Functional Leadership",
+    "Workflow Automation",
+    "KPI Governance",
+    "Stakeholder Alignment",
+    "Process Optimization",
+    "Budget Forecasting",
+    "Risk Mitigation",
+    "SLA Compliance",
+    "Vendor Governance",
+    "Executive Reporting"
+  ],
+  "templates": [
+    {
+      "id": "ats-cv",
+      "category": "career",
+      "version": "1.0.0"
+    },
+    {
+      "id": "europass-cv",
+      "category": "career",
+      "version": "1.0.0"
+    },
+    {
+      "id": "cover-letter",
+      "category": "career",
+      "version": "1.0.0"
+    },
+    {
+      "id": "offer-letter",
+      "category": "hr",
+      "version": "1.0.0"
+    },
+    {
+      "id": "commercial-quotation",
+      "category": "business",
+      "version": "1.0.0"
+    },
+    {
+      "id": "visa-cover-letter",
+      "category": "official",
+      "version": "1.0.0"
+    }
+  ]
+}

@@ -43,12 +43,54 @@ export function buildPlainEmailText(content: GeneratedDocumentContent, profile: 
   return lines.join('\n');
 }
 
+export function buildAtsPlainText(
+  content: GeneratedDocumentContent,
+  profile: MasterProfile
+): string {
+  const lines: string[] = [];
+  lines.push((content.documentTitle || profile.fullName).toUpperCase());
+  if (content.senderTitle) lines.push(content.senderTitle);
+  if (content.senderContact) lines.push(content.senderContact);
+  lines.push('------------------------------------------------------------');
+  if (content.recipientName || content.recipientOrg) {
+    const toParts = [content.recipientName, content.recipientOrg, content.recipientAddress].filter(
+      Boolean
+    );
+    lines.push(`TO: ${toParts.join(' | ')}`);
+  }
+  if (content.subjectLine) {
+    lines.push(`SUBJECT: ${content.subjectLine}`);
+  }
+  if (content.salutation) {
+    lines.push('', content.salutation);
+  }
+  lines.push('', content.body.replace(/•\s*/g, '- ').trim());
+  if (content.lineItems && content.lineItems.length > 0) {
+    const curr = content.currency || 'USD $';
+    lines.push('', 'ITEMIZED SCHEDULE:');
+    content.lineItems.forEach((item, idx) => {
+      lines.push(
+        `${idx + 1}. ${item.description} (Qty: ${item.quantity} x ${formatMoney(
+          item.unitPrice,
+          curr
+        )} = ${formatMoney(item.quantity * item.unitPrice, curr)})`
+      );
+    });
+  }
+  if (content.closing) {
+    lines.push('', content.closing, content.senderName || profile.fullName);
+    if (content.senderTitle) lines.push(content.senderTitle);
+  }
+  return lines.join('\n').replace(/\n{3,}/g, '\n\n').trim();
+}
+
 export function exportAsWordDoc(
   content: GeneratedDocumentContent,
   profile: MasterProfile,
   options: {
     showLetterhead: boolean;
     showSignature: boolean;
+    verificationHash?: string;
     style: PaperTemplateStyle;
     paperSize?: PaperSize;
     rtl?: boolean;
@@ -195,6 +237,14 @@ export function exportAsWordDoc(
         </div>`
       : '';
 
+  const verificationHtml = options.verificationHash
+    ? `<div style="margin-top:18pt;padding-top:8pt;border-top:1pt solid #e2e8f0;font-size:8pt;color:#64748b;font-family:Consolas,monospace;">
+        DOCUMENT VERIFICATION &nbsp;|&nbsp; HASH: ${escapeHtml(options.verificationHash)}${
+          content.referenceNo ? ` &nbsp;|&nbsp; REF: ${escapeHtml(content.referenceNo)}` : ''
+        }${content.date ? ` &nbsp;|&nbsp; ISSUED: ${escapeHtml(content.date)}` : ''}
+      </div>`
+    : '';
+
   const htmlDocument = `
 <html xmlns:o="urn:schemas-microsoft-com:office:office"
       xmlns:w="urn:schemas-microsoft-com:office:word"
@@ -248,6 +298,7 @@ export function exportAsWordDoc(
   ${lineItemsHtml}
   ${safeBlocks}
   ${signatureHtml}
+  ${verificationHtml}
 </div>
 </body>
 </html>`;

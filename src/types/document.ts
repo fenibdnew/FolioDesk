@@ -146,6 +146,7 @@ export interface SavedDraft {
   paperSize: PaperSize;
   showLetterhead: boolean;
   showSignature: boolean;
+  showVerificationQr?: boolean;
   values: Record<string, string>;
   lineItems?: InvoiceLineItem[];
   content: GeneratedDocumentContent;
@@ -211,11 +212,14 @@ export interface ChatMessage {
 
 export type InlineSelectionAction = 'rewrite' | 'formalize' | 'shorten' | 'grammar';
 
+export type ExchangeRatesMap = Record<string, number>;
+
 export interface LiveSyncManifest {
   latestVersion: string;
   releaseNotes?: string;
   updatedAt?: string;
   standardTips?: Partial<Record<TargetStandardId, string>>;
+  trendingKeywords?: string[];
   featuredTemplateIds?: string[];
 }
 
@@ -227,4 +231,8 @@ export interface LiveSyncStatus {
   updateAvailable: boolean;
   releaseNotes?: string;
   standardTips: Partial<Record<TargetStandardId, string>>;
+  trendingKeywords?: string[];
+  exchangeRates?: ExchangeRatesMap;
+  ratesUpdatedAt?: number | null;
+  ratesSource?: 'live' | 'cached';
 }

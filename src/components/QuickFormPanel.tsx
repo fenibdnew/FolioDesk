@@ -13,11 +13,15 @@ import {
 import { getCopy } from '../lib/i18n';
 import { formatMoney } from '../lib/exportEngine';
 import { WORLD_LANGUAGES } from '../lib/languages';
+import { convertCurrencyAmount, extractCurrencyCode } from '../services/livePulse';
 import type {
+  ExchangeRatesMap,
   GeneratedDocumentContent,
   InvoiceLineItem,
+  TargetStandardId,
   TemplateDefinition,
 } from '../types/document';
+import { getStandardById } from '../lib/standards';
 
 interface QuickFormPanelProps {
   template: TemplateDefinition;
@@ -25,10 +29,14 @@ interface QuickFormPanelProps {
   lineItems: InvoiceLineItem[];
   content: GeneratedDocumentContent;
   languageCode: string;
+  targetStandard: TargetStandardId;
   standardGuidance: string;
   voiceLocale: string;
   onChangeVoiceLocale: (locale: string) => void;
   currency: string;
+  exchangeRates?: ExchangeRatesMap;
+  ratesSource?: 'live' | 'cached';
+  onChangeCurrency?: (nextCurrency: string) => void;
   isGenerating: boolean;
   voiceState: {
     supported: boolean;
@@ -45,6 +53,8 @@ interface QuickFormPanelProps {
 }
 
 const VOICE_OPTIONS = WORLD_LANGUAGES.filter((l) => l.code !== 'custom');
+
+const SUPPORTED_CURRENCIES = ['USD $', 'EUR €', 'GBP £', 'BDT ৳', 'AED د.إ', 'INR ₹', 'CAD $', 'AUD $'];
 
 interface AutoResizeTextareaProps {
   id: string;
@@ -94,10 +104,14 @@ export function QuickFormPanel({
   lineItems,
   content,
   languageCode,
+  targetStandard,
   standardGuidance,
   voiceLocale,
   onChangeVoiceLocale,
   currency,
+  exchangeRates,
+  ratesSource,
+  onChangeCurrency,
   isGenerating,
   voiceState,
   onFieldChange,
@@ -107,9 +121,11 @@ export function QuickFormPanel({
   onDirectContentEdit,
 }: QuickFormPanelProps) {
   const t = getCopy(languageCode);
+  const stdConfig = getStandardById(targetStandard);
   const [showDirectEditor, setShowDirectEditor] = useState(false);
 
   const isFinancialTemplate = template.layoutKind === 'invoice';
+  const showStandardRefField = template.layoutKind !== 'cv' && stdConfig.enforceReferenceCode;
   const subtotal = lineItems.reduce((sum, item) => sum + item.quantity * item.unitPrice, 0);
   const taxPercent = Number(values.taxPercent) || 0;
   const grandTotal = subtotal + subtotal * (taxPercent / 100);
@@ -292,6 +308,25 @@ export function QuickFormPanel({
               </div>
             );
           })}
+
+          {showStandardRefField && (
+            <div className="space-y-1 pt-1 border-t border-[#E2E8F0] dark:border-slate-800">
+              <label
+                htmlFor="standard-ref-code"
+                className="block text-[11.5px] font-medium text-slate-600 dark:text-slate-300"
+              >
+                Official Reference Code ({stdConfig.shortName})
+              </label>
+              <input
+                id="standard-ref-code"
+                type="text"
+                value={content.referenceNo ?? ''}
+                onChange={(e) => onDirectContentEdit({ referenceNo: e.target.value })}
+                placeholder={`e.g. FD-${template.id.slice(0, 3).toUpperCase()}-${new Date().getFullYear()}`}
+                className="w-full h-[34px] px-2.5 text-[13px] font-mono bg-white dark:bg-slate-950 border border-[#CBD5E1] dark:border-slate-700 rounded-md text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:border-slate-900 dark:focus:border-slate-400 focus:ring-2 focus:ring-slate-900/10 dark:focus:ring-slate-200/15 transition-colors"
+              />
+            </div>
+          )}
         </div>
 
         {/* Financial Line Items Editor */}
@@ -379,6 +414,44 @@ export function QuickFormPanel({
                 {formatMoney(grandTotal, currency)}
               </span>
             </div>
+
+            {exchangeRates && (
+              <div className="p-2 rounded-md bg-slate-50 dark:bg-slate-950 border border-[#E2E8F0] dark:border-slate-800 space-y-1.5">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[10.5px] font-medium text-slate-600 dark:text-slate-400">
+                    Currency ({ratesSource === 'live' ? 'Live FX' : 'Cached FX'})
+                  </span>
+                  {onChangeCurrency && (
+                    <select
+                      value={currency}
+                      onChange={(e) => onChangeCurrency(e.target.value)}
+                      aria-label="Document Currency"
+                      className="h-6 px-1.5 text-[11px] font-medium bg-white dark:bg-slate-900 border border-[#CBD5E1] dark:border-slate-700 rounded text-slate-800 dark:text-slate-100 focus:outline-none cursor-pointer"
+                    >
+                      {SUPPORTED_CURRENCIES.map((c) => (
+                        <option key={c} value={c}>
+                          {c}
+                        </option>
+                      ))}
+                    </select>
+                  )}
+                </div>
+                <div className="flex flex-wrap gap-x-2.5 gap-y-0.5 text-[10px] font-mono tabular-nums text-slate-500 dark:text-slate-400">
+                  {(['USD $', 'EUR €', 'GBP £', 'BDT ৳'] as const)
+                    .filter((targetCurr) => extractCurrencyCode(targetCurr) !== extractCurrencyCode(currency))
+                    .slice(0, 3)
+                    .map((targetCurr) => (
+                      <span key={targetCurr}>
+                        ≈{' '}
+                        {formatMoney(
+                          convertCurrencyAmount(grandTotal, currency, targetCurr, exchangeRates),
+                          targetCurr
+                        )}
+                      </span>
+                    ))}
+                </div>
+              </div>
+            )}
           </div>
         )}
 

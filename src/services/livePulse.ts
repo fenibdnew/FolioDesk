@@ -51,6 +51,14 @@ export interface ElectronUpdaterBridge {
 declare global {
   interface Window {
     electronUpdaterBridge?: ElectronUpdaterBridge;
+    folioDesktop?: {
+      isDesktop: boolean;
+      platform: string;
+      fetchJobPage?: (url: string) => Promise<{ ok: boolean; text?: string }>;
+      fetchManifest?: (
+        url: string
+      ) => Promise<{ ok: boolean; data?: Partial<LiveSyncManifest> }>;
+    };
   }
 }
 
@@ -184,9 +192,54 @@ async function fetchLiveExchangeRates(): Promise<{
   return { rates: { ...FALLBACK_EXCHANGE_RATES }, live: false };
 }
 
+const MANIFEST_BACKOFF_KEY = 'foliodesk_manifest_backoff_v1';
+
+function isManifestBackedOff(url: string): boolean {
+  if (typeof window === 'undefined' || !window.localStorage) return false;
+  try {
+    const raw = window.localStorage.getItem(MANIFEST_BACKOFF_KEY);
+    if (!raw) return false;
+    const parsed = JSON.parse(raw) as { url?: string; until?: number };
+    return parsed.url === url && typeof parsed.until === 'number' && Date.now() < parsed.until;
+  } catch {
+    return false;
+  }
+}
+
+function recordManifestBackoff(url: string): void {
+  if (typeof window === 'undefined' || !window.localStorage) return;
+  try {
+    window.localStorage.setItem(
+      MANIFEST_BACKOFF_KEY,
+      JSON.stringify({ url, until: Date.now() + 24 * 60 * 60 * 1000 })
+    );
+  } catch {
+    // Ignore storage errors
+  }
+}
+
 async function fetchRemoteManifest(manifestUrl: string): Promise<Partial<LiveSyncManifest> | null> {
   const url = manifestUrl.trim();
   if (!url || !isSafeHttpsUrl(url)) return null;
+
+  // Priority A: In Electron desktop builds, fetch via Node main process so unpublished 404s never pollute DevTools
+  if (typeof window !== 'undefined' && window.folioDesktop?.fetchManifest) {
+    try {
+      const res = await window.folioDesktop.fetchManifest(url);
+      if (res?.ok && res.data && typeof res.data === 'object') {
+        return res.data;
+      }
+    } catch {
+      return null;
+    }
+    return null;
+  }
+
+  // Priority B: In browser preview, skip fetching the unpublished default GitHub raw manifest to keep console strictly free of 404 logs
+  if (url === DEFAULT_LIVE_MANIFEST_URL || isManifestBackedOff(url)) {
+    return null;
+  }
+
   const controller = new AbortController();
   const timer = window.setTimeout(() => controller.abort(), 4500);
   try {
@@ -195,10 +248,14 @@ async function fetchRemoteManifest(manifestUrl: string): Promise<Partial<LiveSyn
       cache: 'no-store',
       signal: controller.signal,
     });
-    if (!res.ok) return null;
+    if (!res.ok) {
+      recordManifestBackoff(url);
+      return null;
+    }
     const data = (await res.json()) as Partial<LiveSyncManifest>;
     return data && typeof data === 'object' ? data : null;
   } catch {
+    recordManifestBackoff(url);
     return null;
   } finally {
     window.clearTimeout(timer);

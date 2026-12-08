@@ -244,6 +244,55 @@ I have attached my resume for your review and would be glad to discuss how my ba
     }),
   },
   {
+    id: 'application-email',
+    category: 'career',
+    layoutKind: 'email',
+    nameEn: 'Application Email',
+    nameBn: 'চাকরির আবেদন ইমেইল',
+    shortDescEn: 'Concise, high-response email for submitting CV & cover letter',
+    shortDescBn: 'সিভি ও কভার লেটার পাঠানোর জন্য সরাসরি ও পেশাদার ইমেইল',
+    defaultStyle: 'minimal',
+    supportsLetterhead: false,
+    supportsSignature: false,
+    supportsAts: true,
+    fields: [
+      { key: 'recipientName', labelEn: 'Hiring Manager / Team', labelBn: 'নিয়োগকর্তা / টিম', type: 'text', placeholder: 'e.g. Hiring Team' },
+      { key: 'companyName', labelEn: 'Target Company', labelBn: 'প্রতিষ্ঠানের নাম', type: 'text', placeholder: 'e.g. Meridian Demo Solutions', required: true },
+      { key: 'jobTitle', labelEn: 'Target Role', labelBn: 'পদের নাম', type: 'text', placeholder: 'e.g. Senior Operations Manager', required: true },
+      { key: 'sourceRef', labelEn: 'Job Posting Source / Link', labelBn: 'বিজ্ঞপ্তির সূত্র', type: 'text', placeholder: 'e.g. Company Careers Portal' },
+      { key: 'keyAlignment', labelEn: 'Core Role Alignment & Skills', labelBn: 'মূল দক্ষতা ও প্রাসঙ্গিকতা', type: 'textarea', placeholder: 'Top matching skills and measurable impact...', rows: 3 },
+    ],
+    getInitialValues: (p) => ({
+      recipientName: 'Hiring Team',
+      companyName: 'Meridian Demo Solutions',
+      jobTitle: p.professionalTitle,
+      sourceRef: 'your careers portal',
+      keyAlignment: `${p.skills.split(',').slice(0, 4).join(', ')} and reducing fulfillment cycle times by 34% across enterprise accounts`,
+    }),
+    generateOffline: (v, p): GeneratedDocumentContent => ({
+      documentTitle: 'Job Application Email',
+      date: formatReadableDate(todayIso()),
+      senderName: p.fullName,
+      senderTitle: p.professionalTitle,
+      senderContact: contactStrip(p),
+      recipientName: v.recipientName || 'Hiring Team',
+      recipientOrg: v.companyName || '[Organization Name]',
+      subjectLine: `Application for ${v.jobTitle || p.professionalTitle} — ${p.fullName}`,
+      salutation: `Dear ${v.recipientName || 'Hiring Team'},`,
+      body: `Please accept my application for the ${v.jobTitle || p.professionalTitle} position at ${v.companyName || 'your organization'}, as listed on ${v.sourceRef || 'your careers page'}.
+
+My background closely aligns with this role's priorities, particularly in ${v.keyAlignment || 'structured execution and measurable project delivery'}. I have attached my tailored resume and cover letter for your review.
+
+I would welcome the opportunity to speak with your team about how my experience can contribute to ${v.companyName || 'your goals'}. Thank you for your time and consideration.`,
+      closing: 'Best regards,',
+      suggestedSubjects: [
+        `Application for ${v.jobTitle || p.professionalTitle} — ${p.fullName}`,
+        `${v.jobTitle || p.professionalTitle} Candidate | ${p.fullName}`,
+        `${p.fullName} — Application for ${v.jobTitle || p.professionalTitle} at ${v.companyName || 'Your Team'}`,
+      ],
+    }),
+  },
+  {
     id: 'motivation-sop',
     category: 'career',
     layoutKind: 'letter',

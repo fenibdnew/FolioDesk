@@ -3,17 +3,23 @@ import {
   ChevronDown,
   ChevronRight,
   Database,
+  FileText,
+  Info,
+  Link2,
   Loader2,
+  Mail,
   Mic,
   MicOff,
   Plus,
   RefreshCw,
   Trash2,
+  X,
 } from 'lucide-react';
 import { getCopy } from '../lib/i18n';
 import { formatMoney } from '../lib/exportEngine';
 import { WORLD_LANGUAGES } from '../lib/languages';
 import { convertCurrencyAmount, extractCurrencyCode } from '../services/livePulse';
+import type { ExtractedJobBrief } from '../services/jobLinkAnalyzer';
 import type {
   ExchangeRatesMap,
   GeneratedDocumentContent,
@@ -50,6 +56,12 @@ interface QuickFormPanelProps {
   onAutoFillFromProfile: () => void;
   onGenerate: () => void;
   onDirectContentEdit: (patch: Partial<GeneratedDocumentContent>) => void;
+  activeJobBrief: ExtractedJobBrief | null;
+  isResearchingJob: boolean;
+  onResearchJobLink: (url: string) => Promise<void>;
+  onTailorFromPastedJd: (pastedText: string, url: string) => void;
+  onClearJobBrief: () => void;
+  onSwitchTemplate: (templateId: string) => void;
 }
 
 const VOICE_OPTIONS = WORLD_LANGUAGES.filter((l) => l.code !== 'custom');
@@ -119,11 +131,38 @@ export function QuickFormPanel({
   onAutoFillFromProfile,
   onGenerate,
   onDirectContentEdit,
+  activeJobBrief,
+  isResearchingJob,
+  onResearchJobLink,
+  onTailorFromPastedJd,
+  onClearJobBrief,
+  onSwitchTemplate,
 }: QuickFormPanelProps) {
   const t = getCopy(languageCode);
   const stdConfig = getStandardById(targetStandard);
   const [showDirectEditor, setShowDirectEditor] = useState(false);
+  const [careerUrl, setCareerUrl] = useState('');
+  const [urlHintError, setUrlHintError] = useState<string | null>(null);
+  const [pastedJdText, setPastedJdText] = useState('');
 
+  const handleResearchClick = async () => {
+    const trimmed = careerUrl.trim();
+    if (!trimmed || !trimmed.includes('.')) {
+      setUrlHintError('Enter a valid job or career page URL.');
+      return;
+    }
+    setUrlHintError(null);
+    await onResearchJobLink(trimmed);
+  };
+
+  const handleApplyPastedJd = () => {
+    const cleaned = pastedJdText.trim();
+    if (cleaned.length < 15) return;
+    onTailorFromPastedJd(cleaned, careerUrl.trim());
+    setPastedJdText('');
+  };
+
+  const isCareerTemplate = template.category === 'career';
   const isFinancialTemplate = template.layoutKind === 'invoice';
   const showStandardRefField = template.layoutKind !== 'cv' && stdConfig.enforceReferenceCode;
   const subtotal = lineItems.reduce((sum, item) => sum + item.quantity * item.unitPrice, 0);
@@ -152,13 +191,66 @@ export function QuickFormPanel({
 
   return (
     <div className="h-full flex flex-col bg-white dark:bg-slate-900">
-      {/* Compact Top Action Row: Auto-Fill Vault + Regenerate Draft (Live updates as you type) */}
-      <div className="px-4 pt-3 pb-3 border-b border-[#E2E8F0] dark:border-slate-800 space-y-2.5 shrink-0">
+      {/* Compact Top Career Link Auto-Tailor Bar + Document Actions */}
+      <div className="px-3.5 pt-2.5 pb-2.5 border-b border-[#E2E8F0] dark:border-slate-800 space-y-2.5 shrink-0">
+        {/* Import from Career Link Bar (Career & Job templates only) */}
+        {isCareerTemplate && (
+          <div className="p-2 rounded-md bg-slate-50 dark:bg-slate-950/70 border border-[#E2E8F0] dark:border-slate-800 space-y-1.5">
+            <div className="flex items-center justify-between gap-1.5">
+              <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-slate-700 dark:text-slate-200">
+                <Link2 className="w-3 h-3 text-slate-500 dark:text-slate-400 shrink-0" />
+                <span>Import from Career Link</span>
+              </span>
+              {activeJobBrief && (
+                <span className="text-[10px] font-medium text-emerald-700 dark:text-emerald-400 truncate">
+                  Synced
+                </span>
+              )}
+            </div>
+            <div className="flex items-center gap-1.5">
+              <input
+                type="url"
+                value={careerUrl}
+                onChange={(e) => {
+                  setCareerUrl(e.target.value);
+                  if (urlHintError) setUrlHintError(null);
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' && !isResearchingJob) {
+                    e.preventDefault();
+                    handleResearchClick().catch(() => {});
+                  }
+                }}
+                placeholder="Paste job or career page URL..."
+                aria-label="Job or career page URL"
+                className="min-w-0 flex-1 h-[30px] px-2 text-[11.5px] bg-white dark:bg-slate-900 border border-[#CBD5E1] dark:border-slate-700 rounded text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:border-slate-900 dark:focus:border-slate-400 transition-colors"
+              />
+              <button
+                type="button"
+                onClick={() => {
+                  handleResearchClick().catch(() => {});
+                }}
+                disabled={isResearchingJob}
+                className="h-[30px] px-2.5 text-[11px] font-semibold text-white bg-[#0F172A] hover:bg-[#1E293B] dark:bg-slate-100 dark:hover:bg-white dark:text-slate-950 disabled:opacity-60 rounded transition-colors inline-flex items-center justify-center gap-1 whitespace-nowrap shrink-0"
+                title="Research role link and tailor CV, Cover Letter, and Application Email"
+              >
+                {isResearchingJob && <Loader2 className="w-3 h-3 animate-spin shrink-0" />}
+                <span>{isResearchingJob ? 'Tailoring...' : 'Research & Tailor'}</span>
+              </button>
+            </div>
+            {urlHintError && (
+              <p className="text-[10.5px] text-amber-700 dark:text-amber-400 leading-tight">
+                {urlHintError}
+              </p>
+            )}
+          </div>
+        )}
+
         <div className="grid grid-cols-2 gap-1.5">
           <button
             type="button"
             onClick={onAutoFillFromProfile}
-            className="h-8 px-2.5 text-[11.5px] font-medium text-slate-700 dark:text-slate-200 bg-slate-50 dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 border border-[#E2E8F0] dark:border-slate-700 rounded-md transition-colors inline-flex items-center justify-center gap-1.5 whitespace-nowrap"
+            className="h-7 px-2 text-[11.5px] font-medium text-slate-700 dark:text-slate-200 bg-slate-50 dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 border border-[#E2E8F0] dark:border-slate-700 rounded-md transition-colors inline-flex items-center justify-center gap-1.5 whitespace-nowrap"
             title="Auto-populate fields from Profile Vault"
           >
             <Database className="w-3.5 h-3.5 text-slate-500 dark:text-slate-400 shrink-0" />
@@ -169,7 +261,7 @@ export function QuickFormPanel({
             type="button"
             onClick={onGenerate}
             disabled={isGenerating}
-            className="h-8 px-2.5 text-[11.5px] font-medium text-slate-800 dark:text-slate-100 bg-slate-50 dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 disabled:opacity-50 border border-[#CBD5E1] dark:border-slate-700 rounded-md transition-colors inline-flex items-center justify-center gap-1.5 whitespace-nowrap"
+            className="h-7 px-2 text-[11.5px] font-medium text-slate-800 dark:text-slate-100 bg-slate-50 dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 disabled:opacity-50 border border-[#CBD5E1] dark:border-slate-700 rounded-md transition-colors inline-flex items-center justify-center gap-1.5 whitespace-nowrap"
             title="Rebuild and polish full document prose from current inputs"
           >
             {isGenerating ? (
@@ -182,17 +274,147 @@ export function QuickFormPanel({
         </div>
 
         <div>
-          <h2 className="text-[13px] font-semibold text-slate-900 dark:text-slate-100 leading-snug">
+          <h2 className="text-[12.5px] font-semibold text-slate-900 dark:text-slate-100 leading-snug">
             {languageCode === 'bn' ? template.nameBn : template.nameEn}
           </h2>
-          <p className="text-[11.5px] text-slate-500 dark:text-slate-400 leading-snug mt-0.5">
+          <p className="text-[11px] text-slate-500 dark:text-slate-400 leading-snug mt-0.5">
             {standardGuidance}
           </p>
         </div>
       </div>
 
       {/* Refined Compact Desktop Inspector Form */}
-      <div className="flex-1 overflow-y-auto px-4 py-3.5 space-y-3.5">
+      <div className="flex-1 overflow-y-auto px-3.5 py-3 space-y-3.5">
+        {/* Layer 3 Protected-Portal Manual Paste Fallback */}
+        {isCareerTemplate && activeJobBrief?.needsManualPaste && (
+          <div className="p-2.5 rounded-md bg-amber-50/80 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800/70 space-y-2">
+            <div className="flex items-start gap-1.5">
+              <Info className="w-3.5 h-3.5 text-amber-700 dark:text-amber-400 shrink-0 mt-0.5" />
+              <p className="text-[11px] text-amber-900 dark:text-amber-200 leading-snug">
+                {activeJobBrief.noticeMessage ||
+                  'This portal restricts direct link reading—paste the job description below to tailor instantly'}
+              </p>
+            </div>
+            <textarea
+              rows={4}
+              value={pastedJdText}
+              onChange={(e) => setPastedJdText(e.target.value)}
+              placeholder="Paste Job Description Text..."
+              aria-label="Paste Job Description Text"
+              className="w-full px-2 py-1.5 text-[11.5px] leading-snug bg-white dark:bg-slate-950 border border-amber-300/80 dark:border-amber-800 rounded text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:border-slate-900 dark:focus:border-slate-400 resize-y"
+            />
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[10px] text-amber-800/80 dark:text-amber-300/80">
+                URL hints applied · Paste JD for full keywords
+              </span>
+              <button
+                type="button"
+                onClick={handleApplyPastedJd}
+                disabled={pastedJdText.trim().length < 15}
+                className="h-7 px-2.5 text-[11px] font-semibold text-white bg-[#0F172A] hover:bg-[#1E293B] dark:bg-slate-100 dark:text-slate-950 disabled:opacity-40 rounded transition-colors whitespace-nowrap"
+              >
+                Tailor from Text
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* Compact Extracted Role Brief Card */}
+        {isCareerTemplate && activeJobBrief && (
+          <div className="p-2.5 rounded-md bg-slate-50 dark:bg-slate-950/70 border border-[#E2E8F0] dark:border-slate-800 space-y-2">
+            <div className="flex items-start justify-between gap-2">
+              <div className="min-w-0">
+                <div className="flex items-center gap-1.5">
+                  <span className="text-[10px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                    Extracted Role Brief
+                  </span>
+                  <span className="text-[10px] text-slate-400 dark:text-slate-500">·</span>
+                  <span className="text-[10px] font-medium text-slate-600 dark:text-slate-300 truncate">
+                    {getStandardById(activeJobBrief.recommendedStandard).shortName}
+                  </span>
+                </div>
+                <p className="text-[12.5px] font-semibold text-slate-900 dark:text-white leading-snug mt-0.5 truncate">
+                  {activeJobBrief.jobTitle}
+                </p>
+                <p className="text-[11px] text-slate-600 dark:text-slate-400 truncate">
+                  {activeJobBrief.companyName}
+                  {activeJobBrief.locationLabel ? ` · ${activeJobBrief.locationLabel}` : ''}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={onClearJobBrief}
+                className="p-1 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 rounded shrink-0"
+                title="Clear extracted role brief"
+                aria-label="Clear extracted role brief"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
+
+            {activeJobBrief.matchedSkills.length > 0 && (
+              <div className="space-y-1">
+                <span className="block text-[10px] font-medium text-slate-500 dark:text-slate-400">
+                  Matched Keywords ({activeJobBrief.matchedSkills.length})
+                </span>
+                <div className="flex flex-wrap gap-1">
+                  {activeJobBrief.matchedSkills.slice(0, 6).map((skill) => (
+                    <span
+                      key={skill}
+                      className="px-1.5 py-0.5 text-[10.5px] font-medium bg-emerald-50 dark:bg-emerald-950/50 text-emerald-800 dark:text-emerald-300 border border-emerald-200/80 dark:border-emerald-800/60 rounded"
+                    >
+                      {skill}
+                    </span>
+                  ))}
+                  {activeJobBrief.missingSkills.slice(0, 2).map((kw) => (
+                    <span
+                      key={kw}
+                      className="px-1.5 py-0.5 text-[10.5px] font-medium bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-400 border border-[#E2E8F0] dark:border-slate-700 rounded"
+                      title="Keyword detected in role description"
+                    >
+                      +{kw}
+                    </span>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {/* One-Click Synced Application Packet Switchers */}
+            <div className="pt-1.5 border-t border-[#E2E8F0] dark:border-slate-800 flex flex-wrap gap-1.5">
+              {template.id !== 'ats-cv' && (
+                <button
+                  type="button"
+                  onClick={() => onSwitchTemplate('ats-cv')}
+                  className="flex-1 min-w-[115px] h-7 px-2 text-[11px] font-medium text-slate-800 dark:text-slate-100 bg-white dark:bg-slate-900 hover:bg-slate-100 dark:hover:bg-slate-800 border border-[#CBD5E1] dark:border-slate-700 rounded inline-flex items-center justify-center gap-1 whitespace-nowrap transition-colors"
+                >
+                  <FileText className="w-3 h-3 text-slate-500 shrink-0" />
+                  <span>Switch to ATS CV</span>
+                </button>
+              )}
+              {template.id !== 'cover-letter' && (
+                <button
+                  type="button"
+                  onClick={() => onSwitchTemplate('cover-letter')}
+                  className="flex-1 min-w-[115px] h-7 px-2 text-[11px] font-medium text-slate-800 dark:text-slate-100 bg-white dark:bg-slate-900 hover:bg-slate-100 dark:hover:bg-slate-800 border border-[#CBD5E1] dark:border-slate-700 rounded inline-flex items-center justify-center gap-1 whitespace-nowrap transition-colors"
+                >
+                  <FileText className="w-3 h-3 text-slate-500 shrink-0" />
+                  <span>Switch to Cover Letter</span>
+                </button>
+              )}
+              {template.id !== 'application-email' && (
+                <button
+                  type="button"
+                  onClick={() => onSwitchTemplate('application-email')}
+                  className="flex-1 min-w-[115px] h-7 px-2 text-[11px] font-medium text-slate-800 dark:text-slate-100 bg-white dark:bg-slate-900 hover:bg-slate-100 dark:hover:bg-slate-800 border border-[#CBD5E1] dark:border-slate-700 rounded inline-flex items-center justify-center gap-1 whitespace-nowrap transition-colors"
+                >
+                  <Mail className="w-3 h-3 text-slate-500 shrink-0" />
+                  <span>Switch to Application Email</span>
+                </button>
+              )}
+            </div>
+          </div>
+        )}
+
         {voiceState.error && (
           <div className="px-2.5 py-1.5 text-[11.5px] text-amber-800 dark:text-amber-300 bg-amber-50 dark:bg-amber-950/50 border border-amber-200 dark:border-amber-800 rounded-md">
             {voiceState.error}

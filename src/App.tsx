@@ -39,6 +39,12 @@ import {
   silentGenerateDocument,
   silentInlineTransform,
 } from './services/silentEngine';
+import {
+  buildTailoredTemplateValues,
+  researchJobLink,
+  tailorFromPastedDescription,
+  type ExtractedJobBrief,
+} from './services/jobLinkAnalyzer';
 import { getTemplateById, TEMPLATES } from './lib/templates';
 import { useVoiceInput } from './hooks/useVoiceInput';
 import { TopTitleActionBar } from './components/TopTitleActionBar';
@@ -174,9 +180,13 @@ export default function App() {
   const [enhancePreview, setEnhancePreview] = useState<EnhancePreview | null>(null);
   const [isEnhancing, setIsEnhancing] = useState(false);
   const [atsResult, setAtsResult] = useState<AtsAnalysisResult | null>(null);
+  const [activeJobBrief, setActiveJobBrief] = useState<ExtractedJobBrief | null>(null);
+  const [isResearchingJob, setIsResearchingJob] = useState(false);
+  const [isDocumentDirty, setIsDocumentDirty] = useState(false);
 
   const hasHydratedRef = useRef(false);
   const autoSaveTimerRef = useRef<number | null>(null);
+  const draftsRef = useRef<SavedDraft[]>([]);
 
   const activeTemplate = useMemo(() => getTemplateById(activeTemplateId), [activeTemplateId]);
   const t = getCopy(settings.languageCode);
@@ -266,6 +276,7 @@ export default function App() {
     setFormValues(previous.formValues);
     setDocContent(previous.docContent);
     setLineItems(previous.lineItems);
+    setIsDocumentDirty(true);
     lastTypingSnapshotAtRef.current = 0;
     syncHistoryFlags();
   }, [docContent, formValues, lineItems, syncHistoryFlags]);
@@ -277,6 +288,7 @@ export default function App() {
     setFormValues(next.formValues);
     setDocContent(next.docContent);
     setLineItems(next.lineItems);
+    setIsDocumentDirty(true);
     lastTypingSnapshotAtRef.current = 0;
     syncHistoryFlags();
   }, [docContent, formValues, lineItems, syncHistoryFlags]);
@@ -371,6 +383,7 @@ export default function App() {
       ]);
       setProfile(loadedProfile);
       setSettings(loadedSettings);
+      draftsRef.current = loadedDrafts;
       setDrafts(loadedDrafts);
       setTargetStandard(loadedSettings.defaultStandard);
       setPaperSize(loadedSettings.paperSize);
@@ -390,6 +403,8 @@ export default function App() {
       );
       setShowLetterhead(fresh.tpl.supportsLetterhead);
       setShowSignature(fresh.tpl.supportsSignature);
+      setIsDocumentDirty(false);
+      setSaveStatusText('Ready');
       clearHistory();
       hasHydratedRef.current = true;
 
@@ -405,11 +420,11 @@ export default function App() {
     hydrateVault().catch(() => {});
   }, [hydrateVault]);
 
-  // Persist Draft Helper
+  // Persist Draft Helper (updates activeDraftId in place, never creates duplicates)
   const persistCurrentDraft = useCallback(
     async (snapshotNote?: string) => {
       const now = Date.now();
-      const existing = drafts.find((d) => d.id === activeDraftId);
+      const existing = draftsRef.current.find((d) => d.id === activeDraftId);
       const nextVersions: DraftVersion[] = existing ? [...existing.versions] : [];
 
       if (snapshotNote) {
@@ -443,7 +458,10 @@ export default function App() {
       };
 
       await saveDraft(nextDraft);
-      setDrafts(await listDrafts());
+      const refreshed = await listDrafts();
+      draftsRef.current = refreshed;
+      setDrafts(refreshed);
+      setIsDocumentDirty(false);
       setSaveStatusText(
         snapshotNote
           ? `Saved · ${new Date(now).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`
@@ -457,7 +475,6 @@ export default function App() {
       activeTemplate.nameEn,
       activeTemplateId,
       docContent,
-      drafts,
       formValues,
       lineItems,
       paperSize,
@@ -469,9 +486,9 @@ export default function App() {
     ]
   );
 
-  // Debounced auto-save
+  // Debounced auto-save (ONLY runs after actual user edits — never on template browsing)
   useEffect(() => {
-    if (!hasHydratedRef.current || !settings.autoSave) return;
+    if (!hasHydratedRef.current || !settings.autoSave || !isDocumentDirty) return;
     if (autoSaveTimerRef.current) window.clearTimeout(autoSaveTimerRef.current);
     autoSaveTimerRef.current = window.setTimeout(() => {
       persistCurrentDraft().catch(() => {});
@@ -480,6 +497,7 @@ export default function App() {
       if (autoSaveTimerRef.current) window.clearTimeout(autoSaveTimerRef.current);
     };
   }, [
+    isDocumentDirty,
     docContent,
     formValues,
     lineItems,
@@ -517,15 +535,35 @@ export default function App() {
     }
   };
 
-  // Select Template
+  // Select Template (browsing templates does NOT create saved drafts until edited or saved)
   const handleSelectTemplate = (templateId: string) => {
+    if (autoSaveTimerRef.current) {
+      window.clearTimeout(autoSaveTimerRef.current);
+      autoSaveTimerRef.current = null;
+    }
     const built = buildInitialDocument(templateId, profile, settings.defaultCurrency);
     const std = getStandardById(targetStandard);
+    let nextValues = built.values;
+    let nextContent = built.content;
+
+    if (activeJobBrief && built.tpl.category === 'career') {
+      const tailoredPatch = buildTailoredTemplateValues(built.tpl.id, activeJobBrief, profile);
+      if (Object.keys(tailoredPatch).length > 0) {
+        nextValues = { ...built.values, ...tailoredPatch };
+        nextContent = built.tpl.generateOffline(
+          nextValues,
+          profile,
+          built.lineItems,
+          settings.defaultCurrency
+        );
+      }
+    }
+
     setActiveDraftId(`draft-${Date.now()}`);
     setActiveTemplateId(built.tpl.id);
-    setFormValues(built.values);
+    setFormValues(nextValues);
     setLineItems(built.lineItems);
-    setDocContent(built.content);
+    setDocContent(nextContent);
     setPaperStyle(
       built.tpl.id === 'europass-cv'
         ? 'europass'
@@ -544,9 +582,101 @@ export default function App() {
     setEnhancePreview(null);
     setAtsResult(null);
     setChatMessages([]);
+    setIsDocumentDirty(false);
+    setSaveStatusText('Ready');
     setActiveSection('studio');
     setActiveInspectorTab('details');
     clearHistory();
+  };
+
+  // Apply Extracted Job Brief across Target Standard and active Career document
+  const applyJobBriefToWorkspace = (brief: ExtractedJobBrief) => {
+    setActiveJobBrief(brief);
+
+    const nextStd = getStandardById(brief.recommendedStandard);
+    setTargetStandard(brief.recommendedStandard);
+
+    const stayingOnCareerTemplate = activeTemplate.category === 'career';
+    const targetTpl = stayingOnCareerTemplate ? activeTemplate : getTemplateById('ats-cv');
+    const baseValues = stayingOnCareerTemplate
+      ? formValues
+      : targetTpl.getInitialValues(profile, settings.defaultCurrency);
+    const targetLineItems = stayingOnCareerTemplate
+      ? lineItems
+      : targetTpl.getDefaultLineItems
+      ? targetTpl.getDefaultLineItems()
+      : [];
+
+    const tailoredPatch = buildTailoredTemplateValues(targetTpl.id, brief, profile);
+    const nextValues = { ...baseValues, ...tailoredPatch };
+    const nextContent = targetTpl.generateOffline(
+      nextValues,
+      profile,
+      targetLineItems,
+      settings.defaultCurrency
+    );
+
+    if (stayingOnCareerTemplate) {
+      pushUndoSnapshot(false);
+    } else {
+      setActiveDraftId(`draft-${Date.now()}`);
+      setActiveTemplateId(targetTpl.id);
+      clearHistory();
+    }
+
+    setFormValues(nextValues);
+    setLineItems(targetLineItems);
+    setDocContent(nextContent);
+    setPaperStyle(
+      targetTpl.id === 'europass-cv'
+        ? 'europass'
+        : targetTpl.layoutKind === 'cv'
+        ? nextStd.recommendedCvStyle
+        : nextStd.recommendedLetterStyle
+    );
+    setShowLetterhead(
+      targetTpl.layoutKind === 'cv'
+        ? false
+        : targetTpl.supportsLetterhead
+        ? nextStd.enforceLetterheadOnOfficial || targetTpl.supportsLetterhead
+        : false
+    );
+    setShowSignature(targetTpl.supportsSignature);
+    setGrammarIssues(null);
+    setEnhancePreview(null);
+    setAtsResult(null);
+    setIsDocumentDirty(true);
+    setActiveSection('studio');
+    setSaveStatusText(
+      brief.needsManualPaste
+        ? `URL detected · ${brief.companyName}`
+        : `Tailored for ${brief.companyName}`
+    );
+  };
+
+  const handleResearchJobLink = async (rawUrl: string) => {
+    setIsResearchingJob(true);
+    setActiveStatusLabel('Researching career link...');
+    try {
+      const brief = await researchJobLink(rawUrl, profile);
+      if (brief) {
+        applyJobBriefToWorkspace(brief);
+      }
+    } catch {
+      // Layer 3 safety net: never surface unhandled rejection
+    } finally {
+      setIsResearchingJob(false);
+      setActiveStatusLabel(null);
+    }
+  };
+
+  const handleTailorFromPastedJd = (pastedText: string, rawUrl: string) => {
+    try {
+      const brief = tailorFromPastedDescription(pastedText, rawUrl, profile);
+      applyJobBriefToWorkspace(brief);
+    } catch {
+      // Safe fallback
+    }
   };
 
   const handleFieldChange = (key: string, value: string) => {
@@ -556,6 +686,7 @@ export default function App() {
     setDocContent(
       activeTemplate.generateOffline(nextValues, profile, lineItems, settings.defaultCurrency)
     );
+    setIsDocumentDirty(true);
   };
 
   const handleLineItemsChange = (nextItems: InvoiceLineItem[]) => {
@@ -564,6 +695,7 @@ export default function App() {
     setDocContent(
       activeTemplate.generateOffline(formValues, profile, nextItems, settings.defaultCurrency)
     );
+    setIsDocumentDirty(true);
   };
 
   const handleChangeFinancialCurrency = (nextCurrency: string) => {
@@ -586,12 +718,14 @@ export default function App() {
     setDocContent(
       activeTemplate.generateOffline(formValues, profile, convertedItems, nextCurrency)
     );
+    setIsDocumentDirty(true);
     setSaveStatusText(`Currency converted to ${nextCurrency}`);
   };
 
   const handleDirectContentPatch = (patch: Partial<GeneratedDocumentContent>) => {
     pushUndoSnapshot(true);
     setDocContent((prev) => ({ ...prev, ...patch }));
+    setIsDocumentDirty(true);
   };
 
   const handleAutoFillFromProfile = () => {
@@ -601,6 +735,7 @@ export default function App() {
     setDocContent(
       activeTemplate.generateOffline(filled, profile, lineItems, settings.defaultCurrency)
     );
+    setIsDocumentDirty(true);
     setSaveStatusText('Auto-filled from Vault');
   };
 
@@ -699,6 +834,7 @@ export default function App() {
       body: proposedBody,
       subjectLine: proposedSubject?.trim() ? proposedSubject : prev.subjectLine,
     }));
+    setIsDocumentDirty(true);
     setChatMessages((prev) =>
       prev.map((m) => (m.id === messageId ? { ...m, applied: true } : m))
     );
@@ -719,6 +855,7 @@ export default function App() {
           ...prev,
           body: prev.body.replace(selectedText, replacement),
         }));
+        setIsDocumentDirty(true);
       }
     } catch {
       // Leave selection unchanged cleanly
@@ -748,6 +885,7 @@ export default function App() {
       ...prev,
       body: prev.body.replace(issue.original, issue.suggestion),
     }));
+    setIsDocumentDirty(true);
     setGrammarIssues((prev) => (prev ? prev.filter((i) => i.id !== issue.id) : null));
   };
 
@@ -761,6 +899,7 @@ export default function App() {
       }
       return { ...prev, body: nextBody };
     });
+    setIsDocumentDirty(true);
     setGrammarIssues([]);
   };
 
@@ -784,6 +923,7 @@ export default function App() {
     pushUndoSnapshot(false);
     await persistCurrentDraft('Before Clarity Upgrade').catch(() => {});
     setDocContent((prev) => ({ ...prev, body: enhancePreview.enhanced }));
+    setIsDocumentDirty(true);
     setEnhancePreview(null);
   };
 
@@ -796,6 +936,7 @@ export default function App() {
 
   const handleInsertMissingKeyword = (keyword: string) => {
     pushUndoSnapshot(false);
+    setIsDocumentDirty(true);
     setDocContent((prev) => {
       const skillsHeadingMatch = prev.body.match(
         /(CORE COMPETENCIES|DIGITAL & ORGANISATIONAL SKILLS)\n([^\n]+)/
@@ -907,6 +1048,10 @@ export default function App() {
   };
 
   const handleOpenDraft = (draft: SavedDraft) => {
+    if (autoSaveTimerRef.current) {
+      window.clearTimeout(autoSaveTimerRef.current);
+      autoSaveTimerRef.current = null;
+    }
     setActiveDraftId(draft.id);
     setActiveTemplateId(draft.templateId);
     setFormValues(draft.values);
@@ -921,6 +1066,8 @@ export default function App() {
     setGrammarIssues(null);
     setEnhancePreview(null);
     setAtsResult(null);
+    setIsDocumentDirty(false);
+    setSaveStatusText('Opened draft');
     setActiveSection('studio');
     clearHistory();
   };
@@ -945,12 +1092,16 @@ export default function App() {
       ],
     };
     await saveDraft(copy);
-    setDrafts(await listDrafts());
+    const refreshed = await listDrafts();
+    draftsRef.current = refreshed;
+    setDrafts(refreshed);
   };
 
   const handleDeleteDraft = async (id: string) => {
     await deleteDraft(id);
-    setDrafts(await listDrafts());
+    const refreshed = await listDrafts();
+    draftsRef.current = refreshed;
+    setDrafts(refreshed);
   };
 
   const handleRestoreVersion = async (draft: SavedDraft, version: DraftVersion) => {
@@ -962,7 +1113,9 @@ export default function App() {
       updatedAt: Date.now(),
     };
     await saveDraft(restored);
-    setDrafts(await listDrafts());
+    const refreshed = await listDrafts();
+    draftsRef.current = refreshed;
+    setDrafts(refreshed);
     handleOpenDraft(restored);
   };
 
@@ -973,6 +1126,7 @@ export default function App() {
     if (version.lineItems) {
       setLineItems(version.lineItems.map((i) => ({ ...i })));
     }
+    setIsDocumentDirty(true);
     setSaveStatusText(`Restored · ${version.note}`);
   };
 
@@ -1031,7 +1185,7 @@ export default function App() {
           onSaveSnapshot={() => {
             persistCurrentDraft('Manual Snapshot').catch(() => {});
           }}
-          isBusy={isGenerating || isCheckingGrammar || isEnhancing || isChatBusy}
+          isBusy={isGenerating || isCheckingGrammar || isEnhancing || isChatBusy || isResearchingJob}
           onPrintPdf={handlePrintPdf}
           onExportWord={handleExportWord}
           onCopyAtsPlainText={() => {
@@ -1173,6 +1327,12 @@ export default function App() {
                       onAutoFillFromProfile={handleAutoFillFromProfile}
                       onGenerate={handleGenerateReadyDocument}
                       onDirectContentEdit={handleDirectContentPatch}
+                      activeJobBrief={activeJobBrief}
+                      isResearchingJob={isResearchingJob}
+                      onResearchJobLink={handleResearchJobLink}
+                      onTailorFromPastedJd={handleTailorFromPastedJd}
+                      onClearJobBrief={() => setActiveJobBrief(null)}
+                      onSwitchTemplate={handleSelectTemplate}
                     />
                   )}
 

@@ -60,7 +60,7 @@ export const COPY = {
       },
     },
     enhance: {
-      grammarTitle: 'Grammar & Spelling Check',
+      grammarTitle: 'Grammar & Spelling',
       runGrammar: 'Check Grammar',
       fixAll: 'Apply All Fixes',
       applyFix: 'Fix',

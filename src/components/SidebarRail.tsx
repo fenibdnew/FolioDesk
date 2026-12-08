@@ -232,15 +232,6 @@ export function SidebarRail({
             {theme === 'dark' ? <Sun className="w-3.5 h-3.5" /> : <Moon className="w-3.5 h-3.5" />}
           </button>
         </div>
-
-        <button
-          type="button"
-          onClick={onOpenAbout}
-          className="w-full text-left px-2.5 pt-1 text-[10px] text-slate-400 dark:text-slate-500 hover:text-slate-700 dark:hover:text-slate-300 transition-colors truncate"
-          title="About FolioDesk"
-        >
-          {t.footerCredit}
-        </button>
       </div>
     </aside>
   );

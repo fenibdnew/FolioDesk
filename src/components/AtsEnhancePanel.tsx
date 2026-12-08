@@ -225,6 +225,7 @@ function buildContextComplianceChecks(
 
 function buildStandardChecks(
   targetStandard: TargetStandardId,
+  category: DocumentCategory,
   layoutKind: DocumentLayoutKind,
   content: GeneratedDocumentContent,
   profile: MasterProfile,
@@ -232,6 +233,7 @@ function buildStandardChecks(
   showSignature: boolean
 ): ComplianceItem[] {
   const isCv = layoutKind === 'cv';
+  const hideBusinessOutcomeMetrics = category === 'official' || category === 'hr';
   const body = content.body || '';
   const wordCount = body.trim() ? body.trim().split(/\s+/).filter(Boolean).length : 0;
   const hasMetrics = /(\$|€|£|৳|₹|\d+%|\b\d{1,3}(?:,\d{3})+\b)/.test(body);
@@ -262,12 +264,19 @@ function buildStandardChecks(
               passed: wordCount >= 60 && wordCount <= 450,
               detail: `${wordCount}w crisp length`,
             },
-            {
-              id: 'std-sm-4',
-              label: 'Outcome Figures Included',
-              passed: hasMetrics || Boolean(content.lineItems?.length),
-              detail: hasMetrics || Boolean(content.lineItems?.length) ? 'Quantified' : 'Add concrete metrics',
-            },
+            ...(!hideBusinessOutcomeMetrics
+              ? [
+                  {
+                    id: 'std-sm-4',
+                    label: 'Outcome Figures Included',
+                    passed: hasMetrics || Boolean(content.lineItems?.length),
+                    detail:
+                      hasMetrics || Boolean(content.lineItems?.length)
+                        ? 'Quantified'
+                        : 'Add concrete metrics',
+                  },
+                ]
+              : []),
           ];
 
     case 'gov-ngo':
@@ -363,12 +372,19 @@ function buildStandardChecks(
           passed: true,
           detail: isCv ? 'Enterprise ATS compliant' : 'Executive register verified',
         },
-        {
-          id: 'std-ent-2',
-          label: 'Quantified Business Outcomes',
-          passed: hasMetrics || Boolean(content.lineItems?.length),
-          detail: hasMetrics || Boolean(content.lineItems?.length) ? 'Metrics verified' : 'Add %, $, or SLA numbers',
-        },
+        ...(!hideBusinessOutcomeMetrics
+          ? [
+              {
+                id: 'std-ent-2',
+                label: 'Quantified Business Outcomes',
+                passed: hasMetrics || Boolean(content.lineItems?.length),
+                detail:
+                  hasMetrics || Boolean(content.lineItems?.length)
+                    ? 'Metrics verified'
+                    : 'Add %, $, or SLA numbers',
+              },
+            ]
+          : []),
       ];
   }
 }
@@ -415,13 +431,14 @@ export function AtsEnhancePanel({
     () =>
       buildStandardChecks(
         targetStandard,
+        category,
         layoutKind,
         content,
         profile,
         showLetterhead,
         showSignature
       ),
-    [targetStandard, layoutKind, content, profile, showLetterhead, showSignature]
+    [targetStandard, category, layoutKind, content, profile, showLetterhead, showSignature]
   );
 
   const unusedTrendingKeywords = useMemo(() => {
@@ -443,39 +460,41 @@ export function AtsEnhancePanel({
     <div className="h-full overflow-y-auto px-4 py-3.5 space-y-5 bg-white dark:bg-slate-900">
       {/* 0. Active Target Standard Criteria Strip */}
       <section className="p-3 rounded-lg bg-[#F8FAFC] dark:bg-slate-950 border border-[#E2E8F0] dark:border-slate-800 space-y-2">
-        <div className="flex items-center justify-between gap-2">
-          <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+        <div className="flex items-start justify-between gap-2">
+          <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400 shrink-0">
             Target Standard
           </span>
-          <span className="text-[11px] font-semibold text-slate-900 dark:text-slate-100 truncate">
+          <span className="text-[11px] font-semibold text-slate-900 dark:text-slate-100 text-right leading-snug">
             {stdConfig.name}
           </span>
         </div>
         <p className="text-[11.5px] text-slate-600 dark:text-slate-300 leading-snug">
           {liveStandardTip || stdConfig.categoryNotes[category]}
         </p>
-        <div className="pt-1 space-y-1.5 border-t border-[#E2E8F0] dark:border-slate-800">
+        <div className="pt-1.5 space-y-2 border-t border-[#E2E8F0] dark:border-slate-800">
           {standardChecks.map((chk) => (
-            <div key={chk.id} className="flex items-center justify-between gap-2 text-[11px]">
-              <span className="flex items-center gap-1.5 text-slate-700 dark:text-slate-200 min-w-0">
+            <div key={chk.id} className="flex items-start justify-between gap-2 text-[11px]">
+              <span className="flex items-start gap-1.5 text-slate-700 dark:text-slate-200 min-w-0 leading-snug">
                 {chk.passed ? (
-                  <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                  <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 shrink-0 mt-0.5" />
                 ) : (
-                  <XCircle className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400 shrink-0" />
+                  <XCircle className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
                 )}
-                <span className="truncate">{chk.label}</span>
+                <span className="break-words">{chk.label}</span>
               </span>
-              <span className="text-slate-500 dark:text-slate-400 shrink-0">{chk.detail}</span>
+              <span className="text-slate-500 dark:text-slate-400 text-right leading-snug max-w-[46%] shrink-0">
+                {chk.detail}
+              </span>
             </div>
           ))}
         </div>
       </section>
-      {/* 1. Grammar & Spelling Check */}
+      {/* 1. Grammar & Spelling */}
       <section className="space-y-2.5 pb-4 border-b border-[#E2E8F0] dark:border-slate-800">
         <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-1.5 min-w-0">
             <SpellCheck2 className="w-3.5 h-3.5 text-slate-600 dark:text-slate-300 shrink-0" />
-            <h3 className="text-[13px] font-semibold text-slate-900 dark:text-slate-100 truncate">
+            <h3 className="text-[13px] font-semibold text-slate-900 dark:text-slate-100 leading-snug">
               {t.enhance.grammarTitle}
             </h3>
           </div>
@@ -872,15 +891,15 @@ export function AtsEnhancePanel({
                   key={chk.id}
                   className="flex items-start justify-between text-[11px] gap-2"
                 >
-                  <span className="flex items-center gap-1.5 text-slate-700 dark:text-slate-200 font-medium">
+                  <span className="flex items-start gap-1.5 text-slate-700 dark:text-slate-200 font-medium min-w-0 leading-snug">
                     {chk.passed ? (
-                      <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                      <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 shrink-0 mt-0.5" />
                     ) : (
-                      <XCircle className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400 shrink-0" />
+                      <XCircle className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
                     )}
-                    <span>{chk.label}</span>
+                    <span className="break-words">{chk.label}</span>
                   </span>
-                  <span className="text-slate-500 dark:text-slate-400 text-right shrink-0">
+                  <span className="text-slate-500 dark:text-slate-400 text-right leading-snug max-w-[46%] shrink-0">
                     {chk.detail}
                   </span>
                 </div>

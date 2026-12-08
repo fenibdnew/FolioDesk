@@ -87,6 +87,80 @@ function createMainWindow() {
   });
 }
 
+ipcMain.handle('foliodesk:fetch-job-page', async (_event, rawUrl) => {
+  try {
+    if (typeof rawUrl !== 'string') return { ok: false };
+    const parsed = new URL(rawUrl);
+    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return { ok: false };
+    const host = parsed.hostname.toLowerCase();
+    // Block localhost and private IP ranges
+    if (
+      host === 'localhost' ||
+      host === '127.0.0.1' ||
+      host === '::1' ||
+      /^10\.|^192\.168\.|^169\.254\.|^172\.(1[6-9]|2\d|3[0-1])\./.test(host)
+    ) {
+      return { ok: false };
+    }
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 10000);
+    try {
+      const res = await fetch(parsed.toString(), {
+        method: 'GET',
+        headers: {
+          'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) FolioDesk/1.0',
+          Accept: 'text/html,text/plain;q=0.9',
+        },
+        signal: controller.signal,
+      });
+      if (!res.ok) return { ok: false };
+      const html = await res.text();
+      const plain = html
+        .replace(/<script[\s\S]*?<\/script>/gi, ' ')
+        .replace(/<style[\s\S]*?<\/style>/gi, ' ')
+        .replace(/<(li|p|div|h1|h2|h3|h4|br)[^>]*>/gi, '\n')
+        .replace(/<[^>]+>/g, ' ')
+        .replace(/&nbsp;/g, ' ')
+        .replace(/&amp;/g, '&')
+        .replace(/&lt;/g, '<')
+        .replace(/&gt;/g, '>')
+        .replace(/[ \t]{2,}/g, ' ')
+        .replace(/\n{3,}/g, '\n\n')
+        .trim()
+        .slice(0, 28000);
+      return { ok: plain.length >= 180, text: plain };
+    } finally {
+      clearTimeout(timer);
+    }
+  } catch {
+    return { ok: false };
+  }
+});
+
+ipcMain.handle('foliodesk:fetch-manifest', async (_event, rawUrl) => {
+  try {
+    if (typeof rawUrl !== 'string') return { ok: false };
+    const parsed = new URL(rawUrl);
+    if (parsed.protocol !== 'https:') return { ok: false };
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 5000);
+    try {
+      const res = await fetch(parsed.toString(), {
+        method: 'GET',
+        headers: { Accept: 'application/json' },
+        signal: controller.signal,
+      });
+      if (!res.ok) return { ok: false };
+      const data = await res.json();
+      return data && typeof data === 'object' ? { ok: true, data } : { ok: false };
+    } finally {
+      clearTimeout(timer);
+    }
+  } catch {
+    return { ok: false };
+  }
+});
+
 ipcMain.handle('foliodesk:check-updates', async () => {
   const currentVersion = app.getVersion();
   if (!app.isPackaged) {
